@@ -35,14 +35,34 @@ def send(subject, body):
         msg["To"] = to
         msg["Subject"] = f"[{socket.gethostname()}] {subject}"
         msg.set_content(body)
-        with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as s:
-            s.starttls()
-            s.login(sender, password)
-            s.send_message(msg)
-        return True
     except Exception as e:
-        print(f"(email failed: {e.__class__.__name__}: {e})")
+        print(f"(email not sent: config unreadable: {e})")
         return False
+    errors = []
+    # Port 587 (STARTTLS) first, then 465 (SSL), since some networks block one.
+    for port in (587, 465):
+        stage = "connect"
+        try:
+            if port == 465:
+                s = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30)
+            else:
+                s = smtplib.SMTP("smtp.gmail.com", 587, timeout=30)
+            with s:
+                if port == 587:
+                    stage = "starttls"
+                    s.starttls()
+                stage = "login"
+                s.login(sender, password)
+                stage = "send"
+                s.send_message(msg)
+            return True
+        except smtplib.SMTPAuthenticationError as e:
+            print(f"(email failed: Gmail refused the login: check mail_from and the app password) {e}")
+            return False
+        except Exception as e:
+            errors.append(f"port {port} at {stage}: {e.__class__.__name__}: {e}")
+    print("(email failed: " + " | ".join(errors) + ")")
+    return False
 
 
 if __name__ == "__main__":
