@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Email notifications for lob-collector, sent through Gmail.
+"""Notifications for lob-collector.
 
-Needs three files in ~/collector (none of them in git):
-  mail_from  the Gmail address that owns the app password
-  mail_to    where alerts go (can be the same address)
-  mail_pass  a Gmail app password (chmod 600)
+Preferred: ntfy (https://ntfy.sh), over HTTPS, so no mail port can block it.
+  ntfy_topic  a long random topic name; subscribe to it in the ntfy app
+  mail_to     optional: ntfy also forwards each message to this address
+Fallback when ntfy_topic is absent: Gmail SMTP with
+  mail_from, mail_to, mail_pass (a Gmail app password)
 
-  notify.py --test     send a test email
+  notify.py --test     send a test notification
 """
 import smtplib
 import socket
 import sys
+import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -21,8 +23,32 @@ def configured():
     return all((APP / f).exists() for f in ("mail_from", "mail_to", "mail_pass"))
 
 
+def send_ntfy(subject, body, urgent=False):
+    topic = (APP / "ntfy_topic").read_text().strip()
+    title = f"[{socket.gethostname()}] {subject}"
+    headers = {
+        "Title": title.encode("ascii", "replace").decode(),
+        "Priority": "high" if urgent else "default",
+        "Tags": "warning" if urgent else "white_check_mark",
+    }
+    mail_to = APP / "mail_to"
+    if mail_to.exists():
+        headers["Email"] = mail_to.read_text().strip()
+    data = body.encode()[:3900]
+    try:
+        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=data, headers=headers)
+        urllib.request.urlopen(req, timeout=30).read()
+        return True
+    except Exception as e:
+        print(f"(ntfy failed: {e.__class__.__name__}: {e})")
+        return False
+
+
 def send(subject, body):
-    """Send one email. Returns True on success; never raises."""
+    """Send one notification. Returns True on success; never raises."""
+    if (APP / "ntfy_topic").exists():
+        urgent = subject.startswith(("PROBLEM", "UPLOAD FAILED")) or "HEALTH PROBLEM" in subject
+        return send_ntfy(subject, body, urgent)
     if not configured():
         print("(email not configured: mail_from / mail_to / mail_pass missing)")
         return False
@@ -67,7 +93,7 @@ def send(subject, body):
 
 if __name__ == "__main__":
     if "--test" in sys.argv:
-        ok = send("test email", "If you can read this, lob-collector can email you.")
+        ok = send("test notification", "If you can read this, lob-collector can reach you.")
         print("sent" if ok else "not sent")
         sys.exit(0 if ok else 1)
     print(__doc__)
