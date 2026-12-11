@@ -12,6 +12,7 @@ Fallback when ntfy_topic is absent: Gmail SMTP with
 import smtplib
 import socket
 import sys
+import urllib.error
 import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
@@ -35,13 +36,23 @@ def send_ntfy(subject, body, urgent=False):
     if mail_to.exists():
         headers["Email"] = mail_to.read_text().strip()
     data = body.encode()[:3900]
-    try:
-        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=data, headers=headers)
-        urllib.request.urlopen(req, timeout=30).read()
-        return True
-    except Exception as e:
-        print(f"(ntfy failed: {e.__class__.__name__}: {e})")
-        return False
+    for attempt in ("with email", "phone only"):
+        try:
+            req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=data, headers=headers)
+            urllib.request.urlopen(req, timeout=30).read()
+            if attempt == "phone only":
+                print("(ntfy: sent to the phone; the email copy was refused, see above)")
+            return True
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace").strip()
+            print(f"(ntfy {attempt} failed: HTTP {e.code}: {detail})")
+            if "Email" not in headers:
+                return False
+            headers.pop("Email")
+        except Exception as e:
+            print(f"(ntfy failed: {e.__class__.__name__}: {e})")
+            return False
+    return False
 
 
 def send(subject, body):
