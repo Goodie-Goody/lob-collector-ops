@@ -10,7 +10,7 @@ cd ~/ops && git pull                                                     # later
 bash ~/ops/oracle_setup.sh
 ```
 
-The script is safe to re-run. It installs crypto-lob-stream 0.9.3 and runs one collector process per group in `collector/series.json` (systemd unit `lob-collector@GROUP`), writing Parquet to `~/collector/data`. Files are flushed every `flush_interval` seconds (120 by default). A health check runs every 5 minutes.
+The script is safe to re-run. It installs crypto-lob-stream 0.10.0 and runs one collector process per group in `collector/series.json` (systemd unit `lob-collector@GROUP`), writing Parquet to `~/collector/data`. Files are flushed every `flush_interval` seconds (120 by default). A health check runs every 5 minutes.
 
 To add or remove series, edit `collector/series.json` and run the setup again. Keep each exchange+asset in only one group.
 

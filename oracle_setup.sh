@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Oracle lob-collector setup: crypto-lob-stream 0.9.3, one process per group
+# Oracle lob-collector setup: crypto-lob-stream 0.10.0, one process per group
 # in collector/series.json, writing Parquet to local disk. Safe to re-run:
 # after editing series.json, run `git pull && bash oracle_setup.sh` again.
 set -euo pipefail
@@ -7,7 +7,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR=/home/ubuntu
 APP=$HOME_DIR/collector
-PKG_VERSION=0.9.3
+PKG_VERSION=0.10.0
 
 echo "== 1/6 System: UTC clock, packages, journal cap"
 sudo timedatectl set-timezone UTC
