@@ -37,9 +37,17 @@ At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet f
 ~/collector/venv/bin/python ~/collector/upload_daily.py --dry-run --day 2026-12-11
 ```
 
+## Email
+
+- After each daily upload (00:30 UTC): what was uploaded, any series under 99.9% coverage, and current health. Also sent if the upload fails.
+- Health problems: one email after two failing checks in a row (10 min), and one when it recovers.
+
+Test with `~/collector/venv/bin/python ~/collector/notify.py --test`.
+
 ## Secrets
 
 None are stored here. Keep them as files on the VM only:
 
 - `~/collector/hc_url`: the Healthchecks.io ping URL (optional)
+- `~/collector/mail_from`, `mail_to`, `mail_pass`: Gmail address, alert address, and a Gmail app password for email alerts
 - `~/collector/hf_token`: a fine-grained Hugging Face token with write access to the dataset only

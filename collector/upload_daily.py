@@ -193,7 +193,40 @@ def cleanup(st):
         log(f"cleanup: removed {removed} raw files older than {cutoff}")
 
 
+REPORT = []
+
+
+def report(line):
+    log(line)
+    REPORT.append(line)
+
+
+def daily_email(subject):
+    """One email per run: what was uploaded, the coverage, and current health."""
+    sys.path.insert(0, str(APP))
+    from notify import send
+    try:
+        import check_health
+        ok, summary, problems = check_health.run()
+        health = summary + "".join("\n  - " + p for p in problems)
+    except Exception as e:
+        ok, health = False, f"health check failed to run: {e}"
+    body = "\n".join(REPORT) + "\n\nHealth now: " + health + \
+        f"\n\nDataset: https://huggingface.co/datasets/{REPO}/tree/main/{PREFIX}"
+    send(subject + ("" if ok else " | HEALTH PROBLEM"), body)
+
+
 def main():
+    try:
+        run_main()
+    except Exception as e:
+        report(f"FAILED: {e.__class__.__name__}: {e}")
+        if not any(a in sys.argv for a in ("--dry-run", "--check-token")):
+            daily_email("UPLOAD FAILED")
+        raise
+
+
+def run_main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--day", help="YYYY-MM-DD (default: every pending day up to yesterday)")
     ap.add_argument("--dry-run", action="store_true")
@@ -226,12 +259,12 @@ def main():
         t0 = time.time()
         made, cov = build_day(day)
         if not made:
-            log(f"{day}: no data on disk")
+            report(f"{day}: no data on disk")
             continue
         size = sum(p.stat().st_size for p in made)
         depth = [r for r in cov if r["table"] == "depth"]
         worst = min(depth, key=lambda r: r["coverage_pct"]) if depth else None
-        log(f"{day}: {len(made)} files, {size / 1e6:.1f} MB, {len(cov)} series"
+        report(f"{day}: {len(made)} files, {size / 1e6:.1f} MB, {len(cov)} series"
             + (f", lowest depth coverage {worst['coverage_pct']}% ({worst['series']})" if worst else "")
             + f" [{time.time() - t0:.0f}s]")
         if args.dry_run:
@@ -242,10 +275,22 @@ def main():
                                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         save_state(st)
         shutil.rmtree(STAGE, ignore_errors=True)
-        log(f"{day}: uploaded and verified ({sent / 1e6:.1f} MB)")
+        report(f"{day}: uploaded and verified ({sent / 1e6:.1f} MB)")
+        bad = sorted((r for r in depth if r["coverage_pct"] < 99.9), key=lambda r: r["coverage_pct"])
+        for r in bad[:10]:
+            report(f"   {r['series']}: {r['coverage_pct']}% covered, {r['silences_3s']} silences, "
+                   f"longest {r['longest_s']}s")
+        if depth and not bad:
+            report("   every depth series at 99.9% coverage or better")
 
     if not args.dry_run:
         cleanup(st)
+        if not days:
+            report(f"nothing to upload (daily uploads start with {START_DAY})")
+        uploaded_now = [d for d in days if d.isoformat() in st["uploaded"]]
+        subject = (f"uploaded {', '.join(d.isoformat() for d in uploaded_now)}" if uploaded_now
+                   else "daily report: nothing uploaded")
+        daily_email(subject)
 
 
 if __name__ == "__main__":
