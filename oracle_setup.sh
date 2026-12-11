@@ -39,8 +39,8 @@ echo "== 4/6 Collector files from the repo"
 cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/series.json" "$APP/"
 mkdir -p "$HOME_DIR/tools"
 cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
-GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.load(open('$APP/series.json'))['groups']))")
-echo "   groups: $GROUPS"
+COLLECTOR_GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.load(open('$APP/series.json'))['groups']))")
+echo "   groups: $COLLECTOR_GROUPS"
 
 echo "== 5/6 systemd units"
 # Retire the single-process service from the first setup, if present.
@@ -99,12 +99,12 @@ sudo systemctl daemon-reload
 # Stop groups that are no longer in series.json.
 for unit in $(systemctl list-units --all --plain --no-legend 'lob-collector@*' | awk '{print $1}'); do
   g=${unit#lob-collector@}; g=${g%.service}
-  if ! grep -qw "$g" <<<"$GROUPS"; then
+  if ! grep -qw "$g" <<<"$COLLECTOR_GROUPS"; then
     sudo systemctl disable --now "$unit" || true
     rm -f "$APP/status-$g.json"
   fi
 done
-for g in $GROUPS; do
+for g in $COLLECTOR_GROUPS; do
   sudo systemctl enable -q "lob-collector@$g.service"
   sudo systemctl restart "lob-collector@$g.service"
 done
