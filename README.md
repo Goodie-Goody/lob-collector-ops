@@ -28,8 +28,18 @@ cd ~ && ~/collector/venv/bin/python ~/tools/gap_report.py --local-root ~/collect
 
 It covers every series found on disk and writes `gap_report_silences.csv` and `gap_report_summary.csv`.
 
+## Daily Hugging Face upload
+
+At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet file per series, writes a coverage CSV, uploads both to `Goooddy/crypto-lob-stream` under `v2/` in one commit, and checks every file arrived. Raw files are deleted only for confirmed days older than 7 days.
+
+```bash
+~/collector/venv/bin/python ~/collector/upload_daily.py --check-token
+~/collector/venv/bin/python ~/collector/upload_daily.py --dry-run --day 2026-12-11
+```
+
 ## Secrets
 
 None are stored here. Keep them as files on the VM only:
 
 - `~/collector/hc_url`: the Healthchecks.io ping URL (optional)
+- `~/collector/hf_token`: a fine-grained Hugging Face token with write access to the dataset only

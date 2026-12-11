@@ -33,10 +33,10 @@ echo "== 3/6 Python venv + crypto-lob-stream==$PKG_VERSION"
 mkdir -p "$APP"/{data,logs}
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
-"$APP/venv/bin/pip" install -q "crypto-lob-stream==$PKG_VERSION"
+"$APP/venv/bin/pip" install -q "crypto-lob-stream==$PKG_VERSION" "huggingface_hub>=0.25"
 
 echo "== 4/6 Collector files from the repo"
-cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/series.json" "$APP/"
+cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/series.json" "$APP/"
 mkdir -p "$HOME_DIR/tools"
 cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
 COLLECTOR_GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.load(open('$APP/series.json'))['groups']))")
@@ -95,6 +95,34 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 UNIT
 
+sudo tee /etc/systemd/system/lob-upload.service >/dev/null <<UNIT
+[Unit]
+Description=lob-collector daily Hugging Face upload
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=$APP
+ExecStart=$APP/venv/bin/python $APP/upload_daily.py
+Nice=10
+CPUQuota=60%
+MemoryMax=4G
+UNIT
+
+sudo tee /etc/systemd/system/lob-upload.timer >/dev/null <<UNIT
+[Unit]
+Description=Upload yesterday's data to Hugging Face at 00:30 UTC
+
+[Timer]
+OnCalendar=*-*-* 00:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 sudo systemctl daemon-reload
 # Stop groups that are no longer in series.json.
 for unit in $(systemctl list-units --all --plain --no-legend 'lob-collector@*' | awk '{print $1}'); do
@@ -109,6 +137,12 @@ for g in $COLLECTOR_GROUPS; do
   sudo systemctl restart "lob-collector@$g.service"
 done
 sudo systemctl enable -q --now lob-health.timer
+if [ -f "$APP/hf_token" ]; then
+  sudo systemctl enable -q --now lob-upload.timer
+  echo "   daily upload: on (00:30 UTC)"
+else
+  echo "   daily upload: off until ~/collector/hf_token exists (then re-run this script)"
+fi
 
 echo "== 6/6 Waiting 60 s, then first check"
 sleep 60

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Daily Hugging Face upload for lob-collector.
+
+For every finished UTC day not yet uploaded (from START_DAY on):
+  1. merge that day's small Parquet files into one zstd file per series,
+     keeping only rows whose timestamp_ms falls inside the day (files
+     flushed just after midnight carry the day's last minutes);
+  2. write a coverage CSV for the day (seconds covered, silences);
+  3. upload everything to the dataset under v2/ in a single commit;
+  4. check every file arrived with the right size, then record the day.
+Raw files are deleted only for days that are confirmed uploaded AND older
+than KEEP_DAYS, so a failed upload never loses data.
+
+  upload_daily.py --check-token        who the token is, and what it may do
+  upload_daily.py --dry-run [--day D]  build the day's files, upload nothing
+  upload_daily.py [--day D] [--force]  upload (D before START_DAY needs --force)
+"""
+import argparse
+import csv
+import json
+import re
+import shutil
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+APP = Path(__file__).resolve().parent
+DATA = APP / "data"
+STAGE = APP / "upload_stage"
+STATE = APP / "upload_state.json"
+TOKEN = APP / "hf_token"
+REPO = "Goooddy/crypto-lob-stream"
+PREFIX = "v2"
+START_DAY = date(2026, 12, 12)   # earlier days come from the GCP backfill
+KEEP_DAYS = 7
+SPILL_MIN = 15                   # minutes into the next day to look for late rows
+NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})(?:_dup\d+)?\.parquet$")
+
+
+def log(*a):
+    print(datetime.now(timezone.utc).strftime("%H:%M:%S"), *a, flush=True)
+
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except FileNotFoundError:
+        return {"uploaded": {}}
+
+
+def save_state(st):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, indent=1, sort_keys=True))
+    tmp.replace(STATE)
+
+
+def files_by_series(day):
+    """{series_dir: [paths]} for files that can hold rows from `day`."""
+    nxt = day + timedelta(days=1)
+    out = {}
+    for p in DATA.rglob("*.parquet"):
+        m = NAME.match(p.name)
+        if not m:
+            continue
+        d = date.fromisoformat(m.group(1))
+        mins = int(m.group(2)) * 60 + int(m.group(3))
+        if d == day or (d == nxt and mins <= SPILL_MIN):
+            out.setdefault(p.parent.relative_to(DATA).as_posix(), []).append(p)
+    return out
+
+
+def silences(seconds, lo, hi, min_len=3):
+    runs, prev = [], lo - 1
+    for s in sorted(seconds) + [hi]:
+        if s - prev - 1 >= min_len:
+            runs.append(s - prev - 1)
+        prev = s
+    return runs
+
+
+def build_day(day):
+    """Merge one day into STAGE/<PREFIX>/... Returns (files, coverage rows)."""
+    lo = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
+    hi = lo + 86400
+    dest_root = STAGE / PREFIX
+    if STAGE.exists():
+        shutil.rmtree(STAGE)
+    made, cov = [], []
+    for series, paths in sorted(files_by_series(day).items()):
+        tables = []
+        for p in sorted(paths):
+            try:
+                tables.append(pq.read_table(p))
+            except Exception as e:
+                log(f"  skip unreadable {p.relative_to(DATA)}: {e}")
+        if not tables:
+            continue
+        t = pa.concat_tables(tables, promote_options="default")
+        ts = t["timestamp_ms"]
+        t = t.filter(pc.and_(pc.greater_equal(ts, lo * 1000), pc.less(ts, hi * 1000)))
+        if t.num_rows == 0:
+            continue
+        t = t.sort_by("timestamp_ms")
+        dest = dest_root / series / f"{day.isoformat()}.parquet"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(t, dest, compression="zstd", compression_level=6)
+        made.append(dest)
+        table = series.split("/", 1)[0]
+        row = {"series": series, "table": table, "rows": t.num_rows,
+               "first_utc": "", "last_utc": "", "coverage_pct": "",
+               "silences_3s": "", "silent_s": "", "longest_s": ""}
+        tsv = t["timestamp_ms"]
+        row["first_utc"] = datetime.fromtimestamp(pc.min(tsv).as_py() / 1000, timezone.utc).strftime("%H:%M:%S")
+        row["last_utc"] = datetime.fromtimestamp(pc.max(tsv).as_py() / 1000, timezone.utc).strftime("%H:%M:%S")
+        if table == "depth":
+            secs = set(pc.unique(pc.divide(tsv, 1000)).to_pylist())
+            runs = silences(secs, lo, hi)
+            row.update(coverage_pct=round(100 * len(secs) / 86400, 3),
+                       silences_3s=len(runs), silent_s=sum(runs),
+                       longest_s=max(runs, default=0))
+        cov.append(row)
+    if cov:
+        cdir = dest_root / "coverage"
+        cdir.mkdir(parents=True, exist_ok=True)
+        cpath = cdir / f"{day.isoformat()}.csv"
+        with open(cpath, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(cov[0]))
+            w.writeheader()
+            w.writerows(cov)
+        made.append(cpath)
+    return made, cov
+
+
+def token():
+    try:
+        return TOKEN.read_text().strip()
+    except FileNotFoundError:
+        sys.exit(f"No token at {TOKEN}")
+
+
+def check_token():
+    from huggingface_hub import HfApi
+    api = HfApi(token=token())
+    me = api.whoami()
+    print("user:", me.get("name"))
+    at = (me.get("auth") or {}).get("accessToken") or {}
+    print("token:", at.get("displayName"), "| role:", at.get("role"))
+    for s in ((at.get("fineGrained") or {}).get("scoped") or []):
+        print("  scope:", s.get("entity", {}).get("name"), s.get("entity", {}).get("type"),
+              "->", ", ".join(s.get("permissions", [])))
+    info = api.dataset_info(REPO)
+    print(f"dataset {REPO}: reachable, {len(info.siblings or [])} files, last change {info.last_modified}")
+
+
+def upload_day(day, made):
+    from huggingface_hub import HfApi
+    api = HfApi(token=token())
+    api.upload_folder(folder_path=str(STAGE), repo_id=REPO, repo_type="dataset",
+                      commit_message=f"{PREFIX}: {day.isoformat()} ({len(made)} files)")
+    # Verify every file is there with the right size.
+    paths = [p.relative_to(STAGE).as_posix() for p in made]
+    remote = {}
+    for i in range(0, len(paths), 100):
+        for info in api.get_paths_info(REPO, paths[i:i + 100], repo_type="dataset"):
+            remote[info.path] = getattr(info, "size", None)
+    bad = [p for p, local in zip(paths, made) if remote.get(p) != local.stat().st_size]
+    if bad:
+        raise RuntimeError(f"{len(bad)} files missing or wrong size on HF, e.g. {bad[:3]}")
+    return sum(p.stat().st_size for p in made)
+
+
+def cleanup(st):
+    """Delete raw files for days uploaded, older than KEEP_DAYS, whose
+    previous day is also uploaded (its tail may live in these files)."""
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=KEEP_DAYS)
+    done = set(st["uploaded"])
+    removed = 0
+    for p in DATA.rglob("*.parquet"):
+        m = NAME.match(p.name)
+        if not m:
+            continue
+        d = date.fromisoformat(m.group(1))
+        prev = d - timedelta(days=1)
+        if d < cutoff and d.isoformat() in done and (prev.isoformat() in done or prev < START_DAY):
+            p.unlink()
+            removed += 1
+    if removed:
+        log(f"cleanup: removed {removed} raw files older than {cutoff}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--day", help="YYYY-MM-DD (default: every pending day up to yesterday)")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--force", action="store_true", help="allow a day before START_DAY or re-upload")
+    ap.add_argument("--check-token", action="store_true")
+    args = ap.parse_args()
+
+    if args.check_token:
+        return check_token()
+
+    st = load_state()
+    yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
+    if args.day:
+        days = [date.fromisoformat(args.day)]
+        if days[0] > yesterday:
+            sys.exit("That day has not finished yet (UTC).")
+        if days[0] < START_DAY and not (args.force or args.dry_run):
+            sys.exit(f"{days[0]} is before {START_DAY}; use --force to upload it anyway.")
+    else:
+        days, d = [], START_DAY
+        while d <= yesterday:
+            if d.isoformat() not in st["uploaded"]:
+                days.append(d)
+            d += timedelta(days=1)
+
+    for day in days:
+        if day.isoformat() in st["uploaded"] and not args.force and not args.dry_run:
+            log(f"{day}: already uploaded, skipping")
+            continue
+        t0 = time.time()
+        made, cov = build_day(day)
+        if not made:
+            log(f"{day}: no data on disk")
+            continue
+        size = sum(p.stat().st_size for p in made)
+        depth = [r for r in cov if r["table"] == "depth"]
+        worst = min(depth, key=lambda r: r["coverage_pct"]) if depth else None
+        log(f"{day}: {len(made)} files, {size / 1e6:.1f} MB, {len(cov)} series"
+            + (f", lowest depth coverage {worst['coverage_pct']}% ({worst['series']})" if worst else "")
+            + f" [{time.time() - t0:.0f}s]")
+        if args.dry_run:
+            log(f"dry run: files left in {STAGE} for inspection; nothing uploaded")
+            continue
+        sent = upload_day(day, made)
+        st["uploaded"][day.isoformat()] = {"files": len(made), "bytes": sent,
+                                           "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        save_state(st)
+        shutil.rmtree(STAGE, ignore_errors=True)
+        log(f"{day}: uploaded and verified ({sent / 1e6:.1f} MB)")
+
+    if not args.dry_run:
+        cleanup(st)
+
+
+if __name__ == "__main__":
+    main()

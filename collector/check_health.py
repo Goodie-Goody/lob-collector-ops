@@ -54,6 +54,18 @@ free_gb = shutil.disk_usage("/").free / 1e9
 if free_gb < 10:
     problems.append(f"disk low: {free_gb:.1f} GB free")
 
+# Daily upload: once a token exists, yesterday should be on HF by 02:00 UTC.
+if (APP / "hf_token").exists():
+    from datetime import datetime, timedelta, timezone
+    utc = datetime.now(timezone.utc)
+    yday = (utc.date() - timedelta(days=1)).isoformat()
+    try:
+        uploaded = json.loads((APP / "upload_state.json").read_text())["uploaded"]
+    except Exception:
+        uploaded = {}
+    if utc.hour >= 2 and yday >= "2026-12-12" and yday not in uploaded:
+        problems.append(f"upload: {yday} not on Hugging Face yet (journalctl -u lob-upload)")
+
 ok = not problems
 summary = ("healthy" if ok else "PROBLEM") + \
     f" | groups={len(config['groups'])} files={len(files)} recent10m={len(recent)} disk_free={free_gb:.0f}GB"
