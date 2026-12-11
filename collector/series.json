@@ -1,0 +1,8 @@
+{
+  "flush_interval": 120,
+  "groups": {
+    "binance": [{"exchange": "binance", "assets": ["BTCUSDT", "ETHUSDT", "SOLUSDT"]}],
+    "bybit":   [{"exchange": "bybit",   "assets": ["BTCUSDT", "ETHUSDT", "SOLUSDT"]}],
+    "okx":     [{"exchange": "okx",     "assets": ["BTC-USDT", "ETH-USDT", "SOL-USDT"]}]
+  }
+}

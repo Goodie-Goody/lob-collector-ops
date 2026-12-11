@@ -10,13 +10,23 @@ cd ~/ops && git pull                                                     # later
 bash ~/ops/oracle_setup.sh
 ```
 
-The script is safe to re-run. It installs crypto-lob-stream 0.9.3, streams 9 series (Binance, Bybit and OKX spot; BTC, ETH and SOL against USDT) to `~/collector/data` as Parquet, and runs a health check every 5 minutes.
+The script is safe to re-run. It installs crypto-lob-stream 0.9.3 and runs one collector process per group in `collector/series.json` (systemd unit `lob-collector@GROUP`), writing Parquet to `~/collector/data`. Files are flushed every `flush_interval` seconds (120 by default). A health check runs every 5 minutes.
+
+To add or remove series, edit `collector/series.json` and run the setup again. Keep each exchange+asset in only one group.
 
 ## Check health
 
 ```bash
 ~/collector/venv/bin/python ~/collector/check_health.py
 ```
+
+## Gap report
+
+```bash
+cd ~ && ~/collector/venv/bin/python ~/tools/gap_report.py --local-root ~/collector/data --since 2026-12-11T14:00 --until 2026-12-11T15:30
+```
+
+It covers every series found on disk and writes `gap_report_silences.csv` and `gap_report_summary.csv`.
 
 ## Secrets
 
