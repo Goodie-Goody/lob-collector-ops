@@ -33,6 +33,7 @@ APP = Path(__file__).resolve().parent
 DATA = APP / "data"
 STAGE = APP / "upload_stage"
 STATE = APP / "upload_state.json"
+ARCHIVE = APP / "archive"        # daily merged files for exchanges we keep but do not publish
 TOKEN = APP / "hf_token"
 REPO = "Goooddy/crypto-lob-stream"
 PREFIX = "v2"
@@ -63,8 +64,9 @@ def save_state(st):
     tmp.replace(STATE)
 
 
-def files_by_series(day):
-    """{series_dir: [paths]} for files that can hold rows from `day`."""
+def files_by_series(day, publish=True):
+    """{series_dir: [paths]} for files that can hold rows from `day`, for the
+    published exchanges (publish=True) or the kept-private ones (False)."""
     nxt = day + timedelta(days=1)
     out = {}
     for p in DATA.rglob("*.parquet"):
@@ -74,7 +76,7 @@ def files_by_series(day):
         d = date.fromisoformat(m.group(1))
         mins = int(m.group(2)) * 60 + int(m.group(3))
         rel = p.parent.relative_to(DATA).parts
-        if len(rel) < 2 or rel[1] not in PUBLISH_EXCHANGES:
+        if len(rel) < 2 or (rel[1] in PUBLISH_EXCHANGES) != publish:
             continue
         if d == day or (d == nxt and mins <= SPILL_MIN):
             out.setdefault(p.parent.relative_to(DATA).as_posix(), []).append(p)
@@ -90,15 +92,16 @@ def silences(seconds, lo, hi, min_len=3):
     return runs
 
 
-def build_day(day):
-    """Merge one day into STAGE/<PREFIX>/... Returns (files, coverage rows)."""
+def build_day(day, dest_root=None, publish=True):
+    """Merge one day into dest_root (default STAGE/<PREFIX>). Returns (files, coverage rows)."""
     lo = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
     hi = lo + 86400
-    dest_root = STAGE / PREFIX
-    if STAGE.exists():
-        shutil.rmtree(STAGE)
+    if dest_root is None:
+        dest_root = STAGE / PREFIX
+        if STAGE.exists():
+            shutil.rmtree(STAGE)
     made, cov = [], []
-    for series, paths in sorted(files_by_series(day).items()):
+    for series, paths in sorted(files_by_series(day, publish).items()):
         tables = []
         for p in sorted(paths):
             try:
@@ -181,13 +184,23 @@ def upload_day(day, made):
     return sum(p.stat().st_size for p in made)
 
 
+def archive_day(day, st):
+    """Keep the unpublished exchanges (OKX): one zstd file per series per day
+    under ~/collector/archive, plus a coverage CSV. Never uploaded."""
+    made, cov = build_day(day, dest_root=ARCHIVE, publish=False)
+    st.setdefault("archived", {})[day.isoformat()] = {
+        "files": len(made), "bytes": sum(p.stat().st_size for p in made)}
+    if made:
+        report(f"{day}: kept privately (not published): {len(made)} files, "
+               f"{sum(p.stat().st_size for p in made) / 1e6:.1f} MB in {ARCHIVE}")
+
+
 def cleanup(st):
     """Delete raw files for days uploaded, older than KEEP_DAYS, whose
     previous day is also uploaded (its tail may live in these files).
-    Unpublished exchanges (OKX) follow the same 7-day rule, so the VM disk
-    never fills; their data is kept only as long as the published ones."""
+    A day's raw files go only once its unpublished exchanges are archived too."""
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=KEEP_DAYS)
-    done = set(st["uploaded"])
+    done = set(st["uploaded"]) & set(st.get("archived", {}))
     removed = 0
     for p in DATA.rglob("*.parquet"):
         m = NAME.match(p.name)
@@ -266,6 +279,9 @@ def run_main():
             log(f"{day}: already uploaded, skipping")
             continue
         t0 = time.time()
+        if not args.dry_run and day.isoformat() not in st.get("archived", {}):
+            archive_day(day, st)
+            save_state(st)
         made, cov = build_day(day)
         if not made:
             report(f"{day}: no data on disk")
