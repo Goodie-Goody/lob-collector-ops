@@ -38,6 +38,10 @@ REPO = "Goooddy/crypto-lob-stream"
 PREFIX = "v2"
 START_DAY = date(2026, 12, 12)   # earlier days come from the GCP backfill
 KEEP_DAYS = 7
+# Exchanges whose data is published. OKX is captured but NOT published: its API
+# agreement (s.9.4) forbids redistributing or publishing Market Data, including
+# data from public endpoints, without OKX's written consent.
+PUBLISH_EXCHANGES = {"binance", "bybit"}
 SPILL_MIN = 15                   # minutes into the next day to look for late rows
 NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})(?:_dup\d+)?\.parquet$")
 
@@ -69,6 +73,9 @@ def files_by_series(day):
             continue
         d = date.fromisoformat(m.group(1))
         mins = int(m.group(2)) * 60 + int(m.group(3))
+        rel = p.parent.relative_to(DATA).parts
+        if len(rel) < 2 or rel[1] not in PUBLISH_EXCHANGES:
+            continue
         if d == day or (d == nxt and mins <= SPILL_MIN):
             out.setdefault(p.parent.relative_to(DATA).as_posix(), []).append(p)
     return out
@@ -176,7 +183,9 @@ def upload_day(day, made):
 
 def cleanup(st):
     """Delete raw files for days uploaded, older than KEEP_DAYS, whose
-    previous day is also uploaded (its tail may live in these files)."""
+    previous day is also uploaded (its tail may live in these files).
+    Unpublished exchanges (OKX) follow the same 7-day rule, so the VM disk
+    never fills; their data is kept only as long as the published ones."""
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=KEEP_DAYS)
     done = set(st["uploaded"])
     removed = 0
