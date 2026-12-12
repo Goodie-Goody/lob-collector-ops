@@ -22,7 +22,16 @@ STATE = APP / "health_state.json"
 
 
 def series_key(exchange, asset):
-    return f"{exchange}:{str(asset).upper().replace('-', '')}"
+    """One spelling per series, whatever form the record carries
+    (BTC-USDT, BTC/USD, BTC-USDT-SWAP, XBT/USD -> BTCUSDT, BTCUSD, BTCUSDT, BTCUSD)."""
+    a = "".join(ch for ch in str(asset).upper() if ch.isalnum())
+    for suffix in ("SWAP", "PERP"):
+        if a.endswith(suffix) and len(a) > len(suffix) + 3:
+            a = a[: -len(suffix)]
+    for old, new in (("XBT", "BTC"), ("XDG", "DOGE")):
+        if a.startswith(old):
+            a = new + a[len(old):]
+    return f"{exchange}:{a}"
 
 
 def run():

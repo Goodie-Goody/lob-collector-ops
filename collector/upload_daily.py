@@ -39,10 +39,11 @@ REPO = "Goooddy/crypto-lob-stream"
 PREFIX = "v2"
 START_DAY = date(2026, 12, 12)   # earlier days come from the GCP backfill
 KEEP_DAYS = 7
-# Exchanges whose data is published. OKX is captured but NOT published: its API
-# agreement (s.9.4) forbids redistributing or publishing Market Data, including
-# data from public endpoints, without OKX's written consent.
-PUBLISH_EXCHANGES = {"binance", "bybit"}
+# Exchanges whose data is published (Binance, Bybit and their futures feeds).
+# Kept private, in ~/collector/archive: OKX and OKX swap (the OKX API agreement,
+# s.9.4, forbids publishing Market Data, including public-endpoint data, without
+# written consent), and Coinbase and Kraken (terms not yet checked).
+PUBLISH_EXCHANGES = {"binance", "bybit", "binance_futures", "bybit_linear"}
 SPILL_MIN = 15                   # minutes into the next day to look for late rows
 NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})(?:_dup\d+)?\.parquet$")
 
