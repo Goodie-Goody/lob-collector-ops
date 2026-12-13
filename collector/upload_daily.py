@@ -93,6 +93,47 @@ def silences(seconds, lo, hi, min_len=3):
     return runs
 
 
+def _stream_series(paths, dest, lo, hi):
+    """Write one series-day file by file, so memory holds one small input file
+    at a time however big the day is. Input files are in flush order, which is
+    time order; each file's rows are sorted. Returns (rows, first ms, last ms,
+    set of covered seconds)."""
+    writer, n, tmin, tmax, secs = None, 0, None, None, set()
+    try:
+        for p in paths:
+            try:
+                t = pq.read_table(p)
+            except Exception as e:
+                log(f"  skip unreadable {p.relative_to(DATA)}: {e}")
+                continue
+            ts = t["timestamp_ms"]
+            t = t.filter(pc.and_(pc.greater_equal(ts, lo * 1000), pc.less(ts, hi * 1000)))
+            if t.num_rows == 0:
+                continue
+            t = t.sort_by("timestamp_ms")
+            if writer is None:
+                writer = pq.ParquetWriter(dest, t.schema, compression="zstd", compression_level=6)
+            elif not t.schema.equals(writer.schema):
+                try:
+                    t = t.cast(writer.schema)
+                except Exception:
+                    # A column changed type between files: unify on the larger type.
+                    t = t.select([f.name for f in writer.schema if f.name in t.column_names])
+                    t = pa.concat_tables([writer.schema.empty_table(), t], promote_options="permissive") \
+                        .cast(writer.schema, safe=False)
+            writer.write_table(t)
+            col = t["timestamp_ms"]
+            lo_ms, hi_ms = pc.min(col).as_py(), pc.max(col).as_py()
+            tmin = lo_ms if tmin is None else min(tmin, lo_ms)
+            tmax = hi_ms if tmax is None else max(tmax, hi_ms)
+            secs.update(pc.unique(pc.divide(col, 1000)).to_pylist())
+            n += t.num_rows
+    finally:
+        if writer is not None:
+            writer.close()
+    return n, tmin, tmax, secs
+
+
 def build_day(day, dest_root=None, publish=True):
     """Merge one day into dest_root (default STAGE/<PREFIX>). Returns (files, coverage rows)."""
     lo = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
@@ -103,33 +144,19 @@ def build_day(day, dest_root=None, publish=True):
             shutil.rmtree(STAGE)
     made, cov = [], []
     for series, paths in sorted(files_by_series(day, publish).items()):
-        tables = []
-        for p in sorted(paths):
-            try:
-                tables.append(pq.read_table(p))
-            except Exception as e:
-                log(f"  skip unreadable {p.relative_to(DATA)}: {e}")
-        if not tables:
-            continue
-        t = pa.concat_tables(tables, promote_options="default")
-        ts = t["timestamp_ms"]
-        t = t.filter(pc.and_(pc.greater_equal(ts, lo * 1000), pc.less(ts, hi * 1000)))
-        if t.num_rows == 0:
-            continue
-        t = t.sort_by("timestamp_ms")
         dest = dest_root / series / f"{day.isoformat()}.parquet"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        pq.write_table(t, dest, compression="zstd", compression_level=6)
+        n, tmin, tmax, secs = _stream_series(sorted(paths), dest, lo, hi)
+        if n == 0:
+            dest.unlink(missing_ok=True)
+            continue
         made.append(dest)
         table = series.split("/", 1)[0]
-        row = {"series": series, "table": table, "rows": t.num_rows,
-               "first_utc": "", "last_utc": "", "coverage_pct": "",
+        fmt = lambda ms: datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%M:%S")  # noqa: E731
+        row = {"series": series, "table": table, "rows": n,
+               "first_utc": fmt(tmin), "last_utc": fmt(tmax), "coverage_pct": "",
                "silences_3s": "", "silent_s": "", "longest_s": ""}
-        tsv = t["timestamp_ms"]
-        row["first_utc"] = datetime.fromtimestamp(pc.min(tsv).as_py() / 1000, timezone.utc).strftime("%H:%M:%S")
-        row["last_utc"] = datetime.fromtimestamp(pc.max(tsv).as_py() / 1000, timezone.utc).strftime("%H:%M:%S")
         if table == "depth":
-            secs = set(pc.unique(pc.divide(tsv, 1000)).to_pylist())
             runs = silences(secs, lo, hi)
             row.update(coverage_pct=round(100 * len(secs) / 86400, 3),
                        silences_3s=len(runs), silent_s=sum(runs),

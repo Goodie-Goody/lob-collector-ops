@@ -107,8 +107,8 @@ User=ubuntu
 WorkingDirectory=$APP
 ExecStart=$APP/venv/bin/python $APP/upload_daily.py
 Nice=10
-CPUQuota=60%
-MemoryMax=4G
+CPUQuota=100%
+MemoryMax=6G
 UNIT
 
 sudo tee /etc/systemd/system/lob-upload.timer >/dev/null <<UNIT
