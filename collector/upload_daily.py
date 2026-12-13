@@ -176,9 +176,12 @@ def build_day(day, dest_root=None, publish=True):
 
 def token():
     try:
-        return TOKEN.read_text().strip()
+        tok = TOKEN.read_text().strip()
     except FileNotFoundError:
         sys.exit(f"No token at {TOKEN}")
+    if not tok.startswith("hf_"):
+        raise RuntimeError(f"{TOKEN} is empty or not a Hugging Face token (they start with hf_); save it again")
+    return tok
 
 
 def check_token():
