@@ -291,15 +291,35 @@ def check_token():
 SUMMARY = f"{PREFIX}/coverage/summary.csv"
 
 
+SUMMARY_KEYS = ("day", "series")
+DAY_CSV = re.compile(r"^" + re.escape(PREFIX) + r"/coverage/(\d{4}-\d{2}-\d{2})\.csv$")
+
+
+def _depth_rows(path, day):
+    with open(path, newline="") as fh:
+        return [dict(r, day=day) for r in csv.DictReader(fh) if r.get("table") == "depth"]
+
+
+def summary_from_day_files(api):
+    """Rebuild the running table from every published v2/coverage/<day>.csv."""
+    from huggingface_hub import hf_hub_download
+    rows = []
+    for f in api.list_repo_files(REPO, repo_type="dataset"):
+        m = DAY_CSV.match(f)
+        if m:
+            rows += _depth_rows(hf_hub_download(REPO, f, repo_type="dataset", token=token()), m.group(1))
+    return rows
+
+
 def add_to_summary(api, day, made):
     """Running table of every day's depth coverage, one row per series per day:
-    v2/coverage/summary.csv. Downloads the current one, replaces this day's rows."""
+    v2/coverage/summary.csv. Downloads the current one, replaces this day's rows.
+    A day with no order-book series leaves the table as it is. If the published
+    table is missing or damaged, it is rebuilt from the per-day coverage files."""
     cov = [p for p in made if p.parent.name == "coverage" and p.name == f"{day.isoformat()}.csv"]
-    if not cov:
+    today = _depth_rows(cov[0], day.isoformat()) if cov else []
+    if not today:
         return made
-    with open(cov[0], newline="") as fh:
-        today = [dict(r, day=day.isoformat()) for r in csv.DictReader(fh) if r.get("table") == "depth"]
-    rows = []
     from huggingface_hub import hf_hub_download
     try:
         from huggingface_hub.errors import EntryNotFoundError
@@ -308,12 +328,16 @@ def add_to_summary(api, day, made):
     try:
         old = hf_hub_download(REPO, SUMMARY, repo_type="dataset", token=token(), force_download=True)
         with open(old, newline="") as fh:
-            rows = [r for r in csv.DictReader(fh) if r.get("day") != day.isoformat()]
+            rows = list(csv.DictReader(fh))
+        if rows and not all(k in rows[0] for k in SUMMARY_KEYS):
+            log("summary.csv on Hugging Face is damaged; rebuilding it from the daily coverage files")
+            rows = summary_from_day_files(api)
     except EntryNotFoundError:
-        pass       # first day: no summary yet. Any other error stops the upload, so the
-                   # running table is never rewritten from a partial copy.
-    rows = sorted(rows + today, key=lambda r: (r["day"], r["series"]))
-    fields = ["day"] + [k for k in (today[0] if today else {}) if k != "day"]
+        rows = summary_from_day_files(api)     # first time: start from whatever days exist
+    # Any other error stops the upload, so the table is never rewritten from a partial copy.
+    rows = [r for r in rows if r.get("day") != day.isoformat()] + today
+    rows.sort(key=lambda r: (r.get("day", ""), r.get("series", "")))
+    fields = ["day"] + list(dict.fromkeys(k for r in rows for k in r if k != "day"))
     out = STAGE / SUMMARY
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as fh:
