@@ -288,9 +288,45 @@ def check_token():
     print(f"dataset {REPO}: reachable, {len(info.siblings or [])} files, last change {info.last_modified}")
 
 
+SUMMARY = f"{PREFIX}/coverage/summary.csv"
+
+
+def add_to_summary(api, day, made):
+    """Running table of every day's depth coverage, one row per series per day:
+    v2/coverage/summary.csv. Downloads the current one, replaces this day's rows."""
+    cov = [p for p in made if p.parent.name == "coverage" and p.name == f"{day.isoformat()}.csv"]
+    if not cov:
+        return made
+    with open(cov[0], newline="") as fh:
+        today = [dict(r, day=day.isoformat()) for r in csv.DictReader(fh) if r.get("table") == "depth"]
+    rows = []
+    from huggingface_hub import hf_hub_download
+    try:
+        from huggingface_hub.errors import EntryNotFoundError
+    except ImportError:                        # older huggingface_hub
+        from huggingface_hub.utils import EntryNotFoundError
+    try:
+        old = hf_hub_download(REPO, SUMMARY, repo_type="dataset", token=token(), force_download=True)
+        with open(old, newline="") as fh:
+            rows = [r for r in csv.DictReader(fh) if r.get("day") != day.isoformat()]
+    except EntryNotFoundError:
+        pass       # first day: no summary yet. Any other error stops the upload, so the
+                   # running table is never rewritten from a partial copy.
+    rows = sorted(rows + today, key=lambda r: (r["day"], r["series"]))
+    fields = ["day"] + [k for k in (today[0] if today else {}) if k != "day"]
+    out = STAGE / SUMMARY
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    return made + [out]
+
+
 def upload_day(day, made):
     from huggingface_hub import HfApi
     api = HfApi(token=token())
+    made = add_to_summary(api, day, made)
     paths = [p.relative_to(STAGE).as_posix() for p in made]
     api.upload_folder(folder_path=str(STAGE), repo_id=REPO, repo_type="dataset",
                       allow_patterns=paths,

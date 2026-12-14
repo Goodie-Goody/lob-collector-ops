@@ -1,104 +1,152 @@
 #!/usr/bin/env python3
-"""Update the Hugging Face dataset card (README.md) for the v2 data.
+"""Write the Hugging Face dataset card (README.md) for Goooddy/crypto-lob-stream.
 
-Keeps the existing card and adds (or replaces) one section between the
-markers below, and sets the licence in the card's header to CC BY-NC-SA 4.0
-(non-commercial, share-alike, attribution), the terms Binance itself uses for
-its own published market data.
+Replaces the whole card. Run with --dry-run first to read it.
 
-  ~/collector/venv/bin/python ~/ops/tools/update_card.py --dry-run   # print the new card
-  ~/collector/venv/bin/python ~/ops/tools/update_card.py             # upload it
+  ~/collector/venv/bin/python ~/ops/tools/update_card.py --dry-run
+  ~/collector/venv/bin/python ~/ops/tools/update_card.py
 """
 import argparse
-import re
 import sys
 from pathlib import Path
 
-from huggingface_hub import HfApi, hf_hub_download
+
 
 REPO = "Goooddy/crypto-lob-stream"
 TOKEN = Path.home() / "collector" / "hf_token"
-START, END = "<!-- v2 start -->", "<!-- v2 end -->"
 CONTACT = "drkalugoodness@gmail.com"
+HF = f"hf://datasets/{REPO}"
 
-SECTION = f"""{START}
-## v2: daily multi-exchange data (from 20 Aug 2026, updated every day)
+CARD = f"""---
+pretty_name: Crypto LOB Stream (multi-exchange order books and trades)
+license: cc-by-nc-sa-4.0
+language: [en]
+tags: [finance, cryptocurrency, market-microstructure, limit-order-book, high-frequency, time-series]
+task_categories: [time-series-forecasting]
+configs:
+  - config_name: coverage
+    data_files: "v2/coverage/summary.csv"
+    default: true
+  - config_name: trades
+    data_files: "v2/trades/**/*.parquet"
+  - config_name: depth
+    data_files: "v2/depth/**/*.parquet"
+  - config_name: v1_trades_binance
+    data_files: "trades/binance/**/*.parquet"
+---
 
-**Layout:** `v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`, one zstd-compressed
-Parquet file per series per UTC day, rows sorted by our receive time `timestamp_ms`;
-`exchange_ts` is the exchange's own timestamp where the feed has one.
+# Crypto LOB Stream
 
-| Table | What it holds |
+Free, tick-level **order-book updates, full-book snapshots and trades** from five
+cryptocurrency exchanges, recorded from their public websocket feeds and published
+**every day**, with a **daily data-quality report** that lists every gap.
+
+| | |
 |---|---|
-| `depth` | order-book updates (one row per price level; quantity 0 removes the level) with update ids |
-| `snapshots` | full order books taken on every connect, reconnect and resync |
-| `trades` | every trade, with the aggressor side |
-| `gaps` | sequence breaks the collector detected (each followed by a fresh snapshot) |
-| `connections` | every connect and disconnect, with the reason |
-| `funding`, `funding_settlements`, `open_interest`, `liquidations` | futures feeds only |
+| Exchanges | Binance (spot, USDT-M futures), Bybit (spot, linear), OKX (spot, swap), Coinbase, Kraken |
+| Series | 41 (BTC, ETH, SOL, XRP, DOGE on every spot venue, plus LINK, AVAX, DOT, LTC, ADA on some) |
+| Detail | every order-book change (level 2) and every trade, millisecond timestamps |
+| Period | v2: 20 Aug 2026 onwards, a new day each night; days before 12 Dec are being added from our earlier recorder (v1: Binance only, Jun-Aug 2026) |
+| Updates | daily at about 00:45 UTC |
+| Format | Parquet (zstd), one file per series per UTC day |
+| Recorded with | [crypto-lob-stream](https://pypi.org/project/crypto-lob-stream/) (open source, MIT) |
+| Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
 
-**Exchanges and assets (41 series):** Binance spot (BTC, ETH, SOL, XRP, DOGE, LINK, AVAX,
-DOT, LTC, ADA vs USDT), Binance USDT-M futures (BTC, ETH, SOL), Bybit spot (BTC, ETH, SOL,
-XRP, DOGE, LINK, ADA), Bybit linear (BTC, ETH, SOL), OKX spot (BTC, ETH, SOL, XRP, DOGE),
-OKX swap (BTC, ETH, SOL), Coinbase (BTC, ETH, SOL, XRP, DOGE vs USD) and Kraken (BTC, ETH,
-SOL, XRP, DOGE vs USD). Some series start later than others; the coverage files say when.
+## Quick start
 
-**Data quality, every day:** `v2/coverage/<YYYY-MM-DD>.csv` reports for each order-book series,
-measured on the exchange's own clock:
-* `available_pct`, `outages`, `longest_outage_s`: real gaps, where the stream broke and came back
-  with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ minutes;
-* `quiet_s`: seconds when the book did not change, so the exchange sent nothing (not missing);
-* `delay_p99_s`, `delay_max_s`: how late messages arrived (late is not lost).
+```python
+import polars as pl
 
-Known incidents are listed below and are never hidden or patched over.
+trades = pl.read_parquet("{HF}/v2/trades/binance/BTCUSDT/2026-12-14.parquet")
+quality = pl.read_csv("{HF}/v2/coverage/summary.csv")   # every series, every day
+```
 
-**Rebuilding the book:** use [crypto-lob-stream](https://pypi.org/project/crypto-lob-stream/)
-(`reconstruct`), or apply each snapshot, then the updates in order, checking update ids.
+To rebuild the order book at any moment, start from a snapshot and apply the updates in
+order (`crypto-lob-stream` does this with `reconstruct`).
 
-**Known incidents (v2):**
-* 12 Dec 2026 ~17:45 to 13 Dec 02:39 UTC: Bybit spot not captured (a subscription limit, fixed).
-* Gaps of a few seconds when an exchange drops the connection (OKX about three times a day);
-  each is listed as an outage in that day's coverage file.
+## Layout
+
+`v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`. Asset names follow each exchange
+(`BTCUSDT`, `BTC-USDT`, `BTC-USDT-SWAP`, `BTC-USD`, `BTC/USD`).
+
+| Table | One row per | Columns |
+|---|---|---|
+| `trades` | trade | `timestamp_ms`, `exchange_ts`, `exchange`, `asset`, `trade_id`, `price`, `quantity`, `buyer_maker` |
+| `depth` | changed price level | `timestamp_ms`, `exchange_ts`, `exchange`, `asset`, `side`, `price`, `quantity` (0 = level removed), `first_update_id`, `last_update_id` |
+| `snapshots` | price level of a full book | `timestamp_ms`, `exchange`, `asset`, `side`, `price`, `quantity`, `last_update_id` |
+| `gaps` | detected sequence break | `timestamp_ms`, `expected_update_id`, `received_update_id`, `gap_size` |
+| `connections` | connect or disconnect | `timestamp_ms`, `feed`, `event`, `detail` |
+| `funding`, `funding_settlements`, `open_interest`, `liquidations` | futures event | see the files |
+
+`timestamp_ms` is when we received the message (UTC, ms); `exchange_ts` is the exchange's
+own time. Rows are in arrival order. Binance, Bybit and OKX carry real update ids, so a lost
+message shows up as a `gaps` row followed by a fresh snapshot. Coinbase and Kraken ids are
+ordering keys only.
+
+## Data quality
+
+Each day has `v2/coverage/<YYYY-MM-DD>.csv`, and `v2/coverage/summary.csv` collects them all.
+For every order-book series, measured on the exchange's own clock:
+
+| Column | Meaning |
+|---|---|
+| `available_pct`, `outages`, `longest_outage_s` | **real gaps**: the stream broke and came back with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ min |
+| `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
+| `delay_p99_s`, `delay_max_s` | how late messages arrived (late is not lost) |
+
+A typical day: 99.9%+ available, with outages of a few seconds when an exchange drops the
+connection (OKX about three times a day). Nothing is patched or filled in.
+
+**Known incidents**
+* 12 Dec 2026 ~17:45 to 13 Dec 02:39 UTC: Bybit spot not recorded (a subscription limit, fixed).
+* Series added on 12 Dec 2026 start that evening; their earlier days are partial.
+* No v2 data for 1 Nov to 6 Dec 2026 (the recorder was off).
+
+## v1 (Binance BTC, ETH, SOL; June to August 2026)
+
+The original files at the top level (`depth/`, `snapshots/`, `trades/`, monthly) are kept as
+they were. A file-naming bug overwrote part of them: about 93% of June, 88% of July and 52% of
+August survives. On 5 July 2026 recording paused for 43 minutes; treat it as a hard reset.
+Use v2 for new work.
 
 ## Source, licence and takedown
 
-This dataset is recorded from the **public market-data streams** of Binance, Bybit, OKX,
-Coinbase and Kraken by an independent researcher. It is **not affiliated with, endorsed by or
-provided by any exchange**. The exchanges and their licensors own their market data; it is
-shared here **free of charge for non-commercial research and education only**, under
-**CC BY-NC-SA 4.0**, with attribution to the exchange each file comes from. It must not be
-sold or used to offer a paid data service.
+Recorded from the **public market-data streams** of Binance, Bybit, OKX, Coinbase and Kraken by
+an independent researcher. **Not affiliated with, endorsed by or provided by any exchange.** The
+exchanges and their licensors own their market data. It is shared **free of charge for
+non-commercial research and education only**, under CC BY-NC-SA 4.0, with attribution to the
+exchange each file comes from. Do not sell it or use it to offer a paid data service.
 
 **Takedown:** if you represent an exchange or other rights holder and want any data removed,
-email **{CONTACT}** and it will be taken down promptly, without argument.
-{END}"""
+email **{CONTACT}**. It will be taken down promptly, no questions asked.
+
+## Citation
+
+```bibtex
+@misc{{kalu2026cryptolobstream,
+  author       = {{Kalu, Goodness}},
+  title        = {{Crypto LOB Stream: daily multi-exchange order-book and trade data}},
+  year         = {{2026}},
+  howpublished = {{\\url{{https://huggingface.co/datasets/{REPO}}}}}
+}}
+```
+
+Questions and corrections: {CONTACT}, or open a discussion on this page.
+"""
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
-    token = TOKEN.read_text().strip()
-    card = Path(hf_hub_download(REPO, "README.md", repo_type="dataset", token=token)).read_text()
-    if START in card and END in card:
-        card = card[:card.index(START)] + SECTION + card[card.index(END) + len(END):]
-    else:
-        card = card.rstrip() + "\n\n" + SECTION + "\n"
-    # licence in the YAML header
-    if card.startswith("---"):
-        head_end = card.index("---", 3)
-        head = card[:head_end]
-        if re.search(r"^license:.*$", head, flags=re.M):
-            head = re.sub(r"^license:.*$", "license: cc-by-nc-sa-4.0", head, flags=re.M)
-        else:
-            head = head.rstrip("\n") + "\nlicense: cc-by-nc-sa-4.0\n"
-        card = head + card[head_end:]
     if a.dry_run:
-        print(card)
+        print(CARD)
         return
-    HfApi(token=token).upload_file(path_or_fileobj=card.encode(), path_in_repo="README.md",
+    from huggingface_hub import HfApi
+    token = TOKEN.read_text().strip()
+    HfApi(token=token).upload_file(path_or_fileobj=CARD.encode(), path_in_repo="README.md",
                                    repo_id=REPO, repo_type="dataset",
-                                   commit_message="Dataset card: v2 layout, quality reports, licence and takedown")
+                                   commit_message="Dataset card for v2: layout, quality reports, licence, takedown, citation")
     print("dataset card updated")
 
 
