@@ -85,20 +85,89 @@ def files_by_series(day, publish=True):
 
 
 def silences(seconds, lo, hi, min_len=3):
+    """Lengths of runs of >= min_len seconds with no update."""
+    return [n for _, n in silence_runs(seconds, lo, hi, min_len)]
+
+
+def silence_runs(seconds, lo, hi, min_len=3):
+    """(first silent second, length) for every run of >= min_len seconds in
+    [lo, hi) with no update."""
     runs, prev = [], lo - 1
     for s in sorted(seconds) + [hi]:
         if s - prev - 1 >= min_len:
-            runs.append(s - prev - 1)
+            runs.append((prev + 1, s - prev - 1))
         prev = s
     return runs
+
+
+OUTAGE_MIN_S = 300      # a silence this long is an outage even without a reconnect marker
+MARKER_AFTER_S = 60     # a reconnect/snapshot/sequence gap this soon after a silence ends marks it as an outage
+
+
+def classify(ex_secs, markers, lo, hi):
+    """Split a depth series' silences (on the exchange's clock) into outages
+    (the stream broke: it resumed with a reconnect, a fresh snapshot or a
+    sequence gap, or it lasted >= OUTAGE_MIN_S) and quiet stretches (the book
+    simply did not change, so the exchange sent nothing)."""
+    marks = sorted(markers)
+    import bisect
+    out, quiet = [], []
+    for start, n in silence_runs(ex_secs, lo, hi):
+        end = start + n
+        i = bisect.bisect_left(marks, end - 5)
+        resumed_with_marker = i < len(marks) and marks[i] <= end + MARKER_AFTER_S
+        (out if (n >= OUTAGE_MIN_S or resumed_with_marker) else quiet).append(n)
+    return out, quiet
+
+
+def markers_for(series, day, lo, hi):
+    """Seconds at which this depth series' stream broke or restarted: fresh
+    snapshots, sequence gaps, and (exchange-wide) connects/disconnects."""
+    _, ex, asset = series.split("/", 2)
+    secs = set()
+    for table, sub in (("snapshots", asset), ("gaps", asset)):
+        paths = files_by_series_raw(table, ex, sub, day)
+        for p in paths:
+            try:
+                ts = pq.read_table(p, columns=["timestamp_ms"])["timestamp_ms"]
+            except Exception:
+                continue
+            secs.update(int(v) // 1000 for v in ts.to_pylist() if lo * 1000 <= v < hi * 1000)
+    for p in files_by_series_raw("connections", ex, "ALL", day):
+        try:
+            t = pq.read_table(p, columns=["timestamp_ms", "event"])
+        except Exception:
+            continue
+        for v, e in zip(t["timestamp_ms"].to_pylist(), t["event"].to_pylist()):
+            if e == "connect" and lo * 1000 <= v < hi * 1000:
+                secs.add(int(v) // 1000)
+    return secs
+
+
+def files_by_series_raw(table, ex, asset, day):
+    d = DATA / table / ex / asset
+    if not d.is_dir():
+        return []
+    nxt = day + timedelta(days=1)
+    out = []
+    for p in d.glob("*.parquet"):
+        m = NAME.match(p.name)
+        if not m:
+            continue
+        fd = date.fromisoformat(m.group(1))
+        mins = int(m.group(2)) * 60 + int(m.group(3))
+        if fd == day or (fd == nxt and mins <= SPILL_MIN) or (fd == day - timedelta(days=1) and mins >= 1430):
+            out.append(p)
+    return out
 
 
 def _stream_series(paths, dest, lo, hi):
     """Write one series-day file by file, so memory holds one small input file
     at a time however big the day is. Input files are in flush order, which is
     time order; each file's rows are sorted. Returns (rows, first ms, last ms,
-    set of covered seconds)."""
-    writer, n, tmin, tmax, secs = None, 0, None, None, set()
+    seconds with an update by our clock, seconds by the exchange's clock,
+    delivery delays in ms (sampled))."""
+    writer, n, tmin, tmax, secs, ex_secs, delays = None, 0, None, None, set(), set(), []
     try:
         for p in paths:
             try:
@@ -127,11 +196,22 @@ def _stream_series(paths, dest, lo, hi):
             tmin = lo_ms if tmin is None else min(tmin, lo_ms)
             tmax = hi_ms if tmax is None else max(tmax, hi_ms)
             secs.update(pc.unique(pc.divide(col, 1000)).to_pylist())
+            if "exchange_ts" in t.column_names:
+                ex = t["exchange_ts"]
+                ok = pc.and_(pc.is_valid(ex), pc.greater(ex, 0))
+                ex_ok = ex.filter(ok)
+                if len(ex_ok):
+                    ex_secs.update(pc.unique(pc.divide(ex_ok, 1000)).to_pylist())
+                    d = pc.subtract(col.filter(ok), ex_ok)
+                    delays.append(pc.max(d).as_py())   # exact worst delay always kept
+                    if len(d) > 2000:
+                        d = d.take(pa.array(range(0, len(d), len(d) // 2000)))
+                    delays.extend(d.to_pylist())
             n += t.num_rows
     finally:
         if writer is not None:
             writer.close()
-    return n, tmin, tmax, secs
+    return n, tmin, tmax, secs, ex_secs, delays
 
 
 def build_day(day, dest_root=None, publish=True):
@@ -146,7 +226,7 @@ def build_day(day, dest_root=None, publish=True):
     for series, paths in sorted(files_by_series(day, publish).items()):
         dest = dest_root / series / f"{day.isoformat()}.parquet"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        n, tmin, tmax, secs = _stream_series(sorted(paths), dest, lo, hi)
+        n, tmin, tmax, secs, ex_secs, delays = _stream_series(sorted(paths), dest, lo, hi)
         if n == 0:
             dest.unlink(missing_ok=True)
             continue
@@ -154,13 +234,22 @@ def build_day(day, dest_root=None, publish=True):
         table = series.split("/", 1)[0]
         fmt = lambda ms: datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%M:%S")  # noqa: E731
         row = {"series": series, "table": table, "rows": n,
-               "first_utc": fmt(tmin), "last_utc": fmt(tmax), "coverage_pct": "",
-               "silences_3s": "", "silent_s": "", "longest_s": ""}
+               "first_utc": fmt(tmin), "last_utc": fmt(tmax),
+               "available_pct": "", "outages": "", "outage_s": "", "longest_outage_s": "",
+               "quiet_stretches": "", "quiet_s": "", "longest_quiet_s": "",
+               "update_seconds_pct": "", "clock": "", "delay_p99_s": "", "delay_max_s": ""}
         if table == "depth":
-            runs = silences(secs, lo, hi)
-            row.update(coverage_pct=round(100 * len(secs) / 86400, 3),
-                       silences_3s=len(runs), silent_s=sum(runs),
-                       longest_s=max(runs, default=0))
+            use_ex = len(ex_secs) > 0
+            out, quiet = classify(ex_secs if use_ex else secs, markers_for(series, day, lo, hi), lo, hi)
+            row.update(available_pct=round(100 * (1 - sum(out) / 86400), 3),
+                       outages=len(out), outage_s=sum(out), longest_outage_s=max(out, default=0),
+                       quiet_stretches=len(quiet), quiet_s=sum(quiet), longest_quiet_s=max(quiet, default=0),
+                       update_seconds_pct=round(100 * len(ex_secs if use_ex else secs) / 86400, 3),
+                       clock="exchange" if use_ex else "receive")
+            if delays:
+                dl = sorted(delays)
+                row.update(delay_p99_s=round(dl[int(0.99 * (len(dl) - 1))] / 1000, 3),
+                           delay_max_s=round(dl[-1] / 1000, 3))
         cov.append(row)
     if cov:
         cdir = dest_root / "coverage"
@@ -201,10 +290,11 @@ def check_token():
 def upload_day(day, made):
     from huggingface_hub import HfApi
     api = HfApi(token=token())
+    paths = [p.relative_to(STAGE).as_posix() for p in made]
     api.upload_folder(folder_path=str(STAGE), repo_id=REPO, repo_type="dataset",
+                      allow_patterns=paths,
                       commit_message=f"{PREFIX}: {day.isoformat()} ({len(made)} files)")
     # Verify every file is there with the right size.
-    paths = [p.relative_to(STAGE).as_posix() for p in made]
     remote = {}
     for i in range(0, len(paths), 100):
         for info in api.get_paths_info(REPO, paths[i:i + 100], repo_type="dataset"):
@@ -285,6 +375,8 @@ def run_main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="allow a day before START_DAY or re-upload")
     ap.add_argument("--check-token", action="store_true")
+    ap.add_argument("--coverage-only", action="store_true",
+                    help="with --day: rebuild and re-upload only that day's coverage CSV")
     args = ap.parse_args()
 
     if args.check_token:
@@ -296,7 +388,9 @@ def run_main():
         days = [date.fromisoformat(args.day)]
         if days[0] > yesterday:
             sys.exit("That day has not finished yet (UTC).")
-        if days[0] < START_DAY and not (args.force or args.dry_run):
+        if args.coverage_only and days[0].isoformat() not in st["uploaded"]:
+            sys.exit("--coverage-only is for a day that is already uploaded")
+        if days[0] < START_DAY and not (args.force or args.dry_run or args.coverage_only):
             sys.exit(f"{days[0]} is before {START_DAY}; use --force to upload it anyway.")
     else:
         days, d = [], START_DAY
@@ -306,11 +400,11 @@ def run_main():
             d += timedelta(days=1)
 
     for day in days:
-        if day.isoformat() in st["uploaded"] and not args.force and not args.dry_run:
+        if day.isoformat() in st["uploaded"] and not (args.force or args.dry_run or args.coverage_only):
             log(f"{day}: already uploaded, skipping")
             continue
         t0 = time.time()
-        if not args.dry_run and day.isoformat() not in st.get("archived", {}):
+        if not args.dry_run and not args.coverage_only and day.isoformat() not in st.get("archived", {}):
             archive_day(day, st)
             save_state(st)
         made, cov = build_day(day)
@@ -319,12 +413,18 @@ def run_main():
             continue
         size = sum(p.stat().st_size for p in made)
         depth = [r for r in cov if r["table"] == "depth"]
-        worst = min(depth, key=lambda r: r["coverage_pct"]) if depth else None
+        worst = min(depth, key=lambda r: r["available_pct"]) if depth else None
         report(f"{day}: {len(made)} files, {size / 1e6:.1f} MB, {len(cov)} series"
-            + (f", lowest depth coverage {worst['coverage_pct']}% ({worst['series']})" if worst else "")
+            + (f", lowest availability {worst['available_pct']}% ({worst['series']})" if worst else "")
             + f" [{time.time() - t0:.0f}s]")
         if args.dry_run:
             log(f"dry run: files left in {STAGE} for inspection; nothing uploaded")
+            continue
+        if args.coverage_only:
+            made = [p for p in made if p.parent.name == "coverage"]
+            sent = upload_day(day, made)
+            shutil.rmtree(STAGE, ignore_errors=True)
+            report(f"{day}: coverage report replaced on Hugging Face")
             continue
         sent = upload_day(day, made)
         st["uploaded"][day.isoformat()] = {"files": len(made), "bytes": sent,
@@ -332,12 +432,22 @@ def run_main():
         save_state(st)
         shutil.rmtree(STAGE, ignore_errors=True)
         report(f"{day}: uploaded and verified ({sent / 1e6:.1f} MB)")
-        bad = sorted((r for r in depth if r["coverage_pct"] < 99.9), key=lambda r: r["coverage_pct"])
+        bad = sorted((r for r in depth if r["available_pct"] < 99.9), key=lambda r: r["available_pct"])
         for r in bad[:10]:
-            report(f"   {r['series']}: {r['coverage_pct']}% covered, {r['silences_3s']} silences, "
-                   f"longest {r['longest_s']}s")
+            report(f"   OUTAGE {r['series']}: {r['available_pct']}% available, {r['outages']} outages, "
+                   f"longest {r['longest_outage_s']}s")
         if depth and not bad:
-            report("   every depth series at 99.9% coverage or better")
+            report("   every depth series at 99.9% availability or better (no real outages)")
+        quiet_total = sum(r["quiet_s"] for r in depth)
+        if quiet_total:
+            q = max(depth, key=lambda r: r["quiet_s"])
+            report(f"   quiet (book unchanged, not missing): {quiet_total / 3600:.1f} h across all series, "
+                   f"most on {q['series']} ({q['quiet_s'] / 3600:.1f} h)")
+        delayed = [r for r in depth if r["delay_max_s"] not in ("", None) and r["delay_max_s"] >= 5]
+        if delayed:
+            w = max(delayed, key=lambda r: r["delay_max_s"])
+            report(f"   late delivery (nothing lost): {len(delayed)} series had messages >= 5 s late, "
+                   f"worst {w['delay_max_s']} s on {w['series']}")
 
     if not args.dry_run:
         cleanup(st)
