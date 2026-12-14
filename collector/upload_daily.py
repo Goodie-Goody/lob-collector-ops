@@ -39,11 +39,11 @@ REPO = "Goooddy/crypto-lob-stream"
 PREFIX = "v2"
 START_DAY = date(2026, 12, 12)   # earlier days come from the GCP backfill
 KEEP_DAYS = 7
-# Exchanges whose data is published (Binance, Bybit and their futures feeds).
-# Kept private, in ~/collector/archive: OKX and OKX swap (the OKX API agreement,
-# s.9.4, forbids publishing Market Data, including public-endpoint data, without
-# written consent), and Coinbase and Kraken (terms not yet checked).
-PUBLISH_EXCHANGES = {"binance", "bybit", "binance_futures", "bybit_linear"}
+# Exchanges whose data is published. Since 14 Dec 2026: every exchange we capture
+# (the owner's decision, with a public commitment on the dataset card to take any
+# exchange's data down on request). Set a set of names here to publish only those;
+# the rest are then kept privately in ~/collector/archive.
+PUBLISH_EXCHANGES = None
 SPILL_MIN = 15                   # minutes into the next day to look for late rows
 NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})(?:_dup\d+)?\.parquet$")
 
@@ -77,7 +77,8 @@ def files_by_series(day, publish=True):
         d = date.fromisoformat(m.group(1))
         mins = int(m.group(2)) * 60 + int(m.group(3))
         rel = p.parent.relative_to(DATA).parts
-        if len(rel) < 2 or (rel[1] in PUBLISH_EXCHANGES) != publish:
+        published = PUBLISH_EXCHANGES is None or rel[1] in PUBLISH_EXCHANGES if len(rel) >= 2 else False
+        if len(rel) < 2 or published != publish:
             continue
         if d == day or (d == nxt and mins <= SPILL_MIN):
             out.setdefault(p.parent.relative_to(DATA).as_posix(), []).append(p)
