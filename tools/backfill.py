@@ -98,6 +98,35 @@ def main():
     if not up.TOKEN.exists() and not a.dry_run:
         sys.exit(f"put the Hugging Face token in {up.TOKEN} first")
 
+    def delete_blobs(client, bucket, names):
+        """Delete in batches of 100. Google sometimes answers a batch with a temporary
+        503: then that batch is deleted file by file, with retries; a file already
+        gone (deleted by the failed batch before it broke) is fine."""
+        from google.api_core import exceptions as gex
+        transient = (gex.ServiceUnavailable, gex.InternalServerError, gex.TooManyRequests,
+                     gex.GatewayTimeout, ConnectionError)
+        for i in range(0, len(names), 100):
+            chunk = names[i:i + 100]
+            try:
+                with client.batch():
+                    for name in chunk:
+                        bucket.delete_blob(name)
+                continue
+            except Exception as e:  # noqa: BLE001 - fall back to one by one below
+                print(f"  delete batch failed ({type(e).__name__}); deleting these {len(chunk)} one by one",
+                      flush=True)
+            for name in chunk:
+                for attempt in range(6):
+                    try:
+                        bucket.delete_blob(name)
+                        break
+                    except gex.NotFound:
+                        break
+                    except transient:
+                        if attempt == 5:
+                            raise
+                        time.sleep(5 * 2 ** attempt)
+
     def wait_for_nightly_upload():
         """Oracle's nightly upload also rewrites v2/coverage/summary.csv around 00:30 UTC;
         stay out of its way so neither overwrites the other's rows."""
@@ -115,6 +144,10 @@ def main():
         wait_for_nightly_upload()
         key = day.isoformat()
         if key in st["uploaded"]:
+            own, _ = day_blobs(idx, day)
+            if a.delete and own:              # uploaded earlier, deletion did not finish
+                delete_blobs(client, bucket, [n for n, _, _ in own])
+                print(f"{key}: already uploaded; deleted {len(own)} leftover files", flush=True)
             day += timedelta(days=1)
             continue
         t0 = time.time()
@@ -139,11 +172,8 @@ def main():
         st["uploaded"][key] = {"files": len(made), "bytes": sent, "source_files": len(own)}
         up.save_state(st)
         print(f"{key}: uploaded and verified ({sent / 1e9:.2f} GB)", flush=True)
-        if a.delete:
-            for i in range(0, len(own), 100):  # spill files belong to the next day; deleted with it
-                with client.batch():
-                    for name, _, _ in own[i:i + 100]:
-                        bucket.delete_blob(name)
+        if a.delete:                          # spill files belong to the next day; deleted with it
+            delete_blobs(client, bucket, [n for n, _, _ in own])
             print(f"{key}: deleted {len(own)} files from gs://{BUCKET}", flush=True)
         shutil.rmtree(up.STAGE, ignore_errors=True)
         shutil.rmtree(up.DATA, ignore_errors=True)
