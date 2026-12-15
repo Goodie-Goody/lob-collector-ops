@@ -64,6 +64,9 @@ Free, tick-level **order-book updates, full-book snapshots and trades** from fiv
 cryptocurrency exchanges, recorded from their public websocket feeds and published
 **every day**, with a **daily data-quality report** that lists every gap.
 
+> **Use `v2/`.** The top-level `depth/`, `snapshots/` and `trades/` folders are the older v1
+> recording (Binance only, June to August 2026, partly overwritten by a bug); see the v1 section.
+
 | | |
 |---|---|
 | Exchanges | Binance (spot, USDT-M futures), Bybit (spot, linear), OKX (spot, swap), Coinbase, Kraken |
@@ -72,7 +75,7 @@ cryptocurrency exchanges, recorded from their public websocket feeds and publish
 | Period | v2: 20 Aug 2026 onwards, a new day each night; days before 12 Dec are being added from our earlier recorder (v1: Binance only, Jun-Aug 2026) |
 | Updates | daily at about 00:45 UTC |
 | Format | Parquet (zstd), one file per series per UTC day |
-| Recorded with | [crypto-lob-stream](https://pypi.org/project/crypto-lob-stream/) (open source, MIT) |
+| Recorded with | crypto-lob-stream, open source (MIT): [PyPI](https://pypi.org/project/crypto-lob-stream/), [GitHub](https://github.com/Goodie-Goody/crypto_lob_stream_pypi) |
 | Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
 | DOI | [10.57967/hf/9645](https://doi.org/10.57967/hf/9645) |
 
@@ -85,22 +88,55 @@ trades = pl.read_parquet("{HF}/v2/trades/binance/BTCUSDT/2026-12-14.parquet")
 quality = pl.read_parquet("{HF}/v2/coverage/summary.parquet")   # every series, every day
 ```
 
-To rebuild the order book at any moment, start from a snapshot and apply the updates in
-order (`crypto-lob-stream` does this with `reconstruct`).
+**Rebuild the order book at any moment** (here Binance BTCUSDT at 12:00 UTC on 14 Dec):
+start from the latest snapshot before that time, then apply the updates that came after it.
+
+```python
+from datetime import datetime, timezone
+from crypto_lob_stream import BookReconstructor, DEFAULT_MAX_DEPTH   # pip install crypto-lob-stream
+
+day = "{HF}/v2/{{}}/binance/BTCUSDT/2026-12-14.parquet"
+snaps, depth = pl.read_parquet(day.format("snapshots")), pl.read_parquet(day.format("depth"))
+at = int(datetime(2026, 12, 14, 12, tzinfo=timezone.utc).timestamp() * 1000)
+
+t0 = snaps.filter(pl.col("timestamp_ms") <= at)["timestamp_ms"].max()     # latest snapshot
+snap = snaps.filter(pl.col("timestamp_ms") == t0)
+book = BookReconstructor(max_depth=DEFAULT_MAX_DEPTH["binance"], exchange="binance")
+book.load_snapshot(snap.iter_rows(named=True))
+book.apply_diffs(depth.filter((pl.col("last_update_id") > snap["last_update_id"].max())
+                              & (pl.col("timestamp_ms") <= at)).iter_rows(named=True))
+bids, asks = book.top(5)          # [(price, quantity), ...], best first
+```
+
+If the day has no snapshot before your time, take the last one from the previous day's file.
+If a `gaps` row falls between the snapshot and your time, start from the snapshot that follows
+it instead. On Coinbase and Kraken, select updates by `timestamp_ms` rather than update id.
 
 ## Layout
 
 `v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`. Asset names follow each exchange
 (`BTCUSDT`, `BTC-USDT`, `BTC-USDT-SWAP`, `BTC-USD`, `BTC/USD`).
 
-| Table | One row per | Columns |
-|---|---|---|
-| `trades` | trade | `timestamp_ms`, `exchange_ts`, `exchange`, `asset`, `trade_id`, `price`, `quantity`, `buyer_maker` |
-| `depth` | changed price level | `timestamp_ms`, `exchange_ts`, `exchange`, `asset`, `side`, `price`, `quantity` (0 = level removed), `first_update_id`, `last_update_id` |
-| `snapshots` | price level of a full book | `timestamp_ms`, `exchange`, `asset`, `side`, `price`, `quantity`, `last_update_id` |
-| `gaps` | detected sequence break | `timestamp_ms`, `expected_update_id`, `received_update_id`, `gap_size` |
-| `connections` | connect or disconnect | `timestamp_ms`, `feed`, `event`, `detail` |
-| `funding`, `funding_settlements`, `open_interest`, `liquidations` | futures event | see the files; from 12 Dec 2026 `liquidations` adds `order_type`, `time_in_force`, `order_status`, `avg_price`, `last_filled_qty`, `filled_qty_cum` (two viewer subsets, one per column set) |
+* **`trades`**, one row per trade: `timestamp_ms`, `exchange_ts`, `exchange`, `asset`,
+  `trade_id`, `price`, `quantity`, `buyer_maker`
+* **`depth`**, one row per changed price level: `timestamp_ms`, `exchange_ts`, `exchange`,
+  `asset`, `side`, `price`, `quantity` (0 = level removed), `first_update_id`, `last_update_id`
+* **`snapshots`**, one row per price level of a full book: `timestamp_ms`, `exchange`, `asset`,
+  `side`, `price`, `quantity`, `last_update_id`
+* **`gaps`**, one row per detected sequence break: `timestamp_ms`, `expected_update_id`,
+  `received_update_id`, `gap_size`
+* **`connections`** (from 12 Dec 2026), one row per connect or disconnect: `timestamp_ms`,
+  `feed`, `event`, `detail`
+* **Futures only:** `funding` (mark price, funding rate, next funding time), `funding_settlements`,
+  `open_interest`, `liquidations`. From 12 Dec 2026 `liquidations` adds `order_type`,
+  `time_in_force`, `order_status`, `avg_price`, `last_filled_qty`, `filled_qty_cum` (so the
+  viewer shows two subsets, one per column set).
+
+**Units.** Times are integers, milliseconds since 1970-01-01 UTC. `price` is in the quote
+currency (USDT or USD). `quantity` is as the exchange sends it: the base asset (e.g. BTC) on
+spot markets and Binance and Bybit futures, but **contracts** on OKX swaps (see OKX's contract
+size for each instrument). `side` is `bid` or `ask`; `buyer_maker` is true when the seller
+was the aggressor.
 
 `timestamp_ms` is when we received the message (UTC, ms); `exchange_ts` is the exchange's
 own time. Rows are in arrival order. Binance, Bybit and OKX carry real update ids, so a lost
@@ -116,7 +152,7 @@ For every order-book series, measured on the exchange's own clock:
 |---|---|
 | `available_pct`, `outages`, `longest_outage_s` | **real gaps**: the stream broke and came back with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ min |
 | `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
-| `delay_p99_s`, `delay_max_s` | how late messages arrived (late is not lost) |
+| `delay_p99_s`, `delay_max_s` | delivery delay, `timestamp_ms` - `exchange_ts`, in seconds: its 99th percentile over the day (estimated from an even sample of up to 2,000 messages per file) and its exact maximum. Late is not lost. |
 
 A typical day: 99.9%+ available, with outages of a few seconds when an exchange drops the
 connection (OKX about three times a day). Nothing is patched or filled in.
@@ -125,6 +161,7 @@ connection (OKX about three times a day). Nothing is patched or filled in.
 * 12 Dec 2026 ~17:45 to 13 Dec 02:39 UTC: Bybit spot not recorded (a subscription limit, fixed).
 * Series added on 12 Dec 2026 start that evening; their earlier days are partial.
 * No v2 data for 1 Nov to 6 Dec 2026 (the recorder was off).
+* 20 to 29 Aug 2026: the earlier recorder was unstable; most days are empty or a few minutes long.
 
 ## v1 (Binance BTC, ETH, SOL; June to August 2026)
 
@@ -140,6 +177,9 @@ an independent researcher. **Not affiliated with, endorsed by or provided by any
 exchanges and their licensors own their market data. It is shared **free of charge for
 non-commercial research and education only**, under CC BY-NC-SA 4.0, with attribution to the
 exchange each file comes from. Do not sell it or use it to offer a paid data service.
+The CC BY-NC-SA 4.0 licence covers this compilation: the recording, processing, file layout
+and quality reports. It does not grant any rights the exchanges hold in their underlying
+market data.
 
 **Takedown:** if you represent an exchange or other rights holder and want any data removed,
 email **{CONTACT}**. It will be taken down promptly, no questions asked.
