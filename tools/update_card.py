@@ -25,12 +25,35 @@ tags: [finance, cryptocurrency, market-microstructure, limit-order-book, high-fr
 task_categories: [time-series-forecasting]
 configs:
   - config_name: coverage
-    data_files: "v2/coverage/summary.csv"
+    data_files: "v2/coverage/summary.parquet"
     default: true
-  - config_name: trades
-    data_files: "v2/trades/**/*.parquet"
   - config_name: depth
     data_files: "v2/depth/**/*.parquet"
+  - config_name: trades
+    data_files: "v2/trades/**/*.parquet"
+  - config_name: snapshots
+    data_files: "v2/snapshots/**/*.parquet"
+  - config_name: funding
+    data_files: "v2/funding/**/*.parquet"
+  - config_name: funding_settlements
+    data_files: "v2/funding_settlements/**/*.parquet"
+  - config_name: open_interest
+    data_files: "v2/open_interest/**/*.parquet"
+  - config_name: liquidations
+    data_files:
+      - "v2/liquidations/**/2026-12-1[2-9].parquet"
+      - "v2/liquidations/**/2026-12-[23]?.parquet"
+      - "v2/liquidations/**/202[7-9]-*.parquet"
+  - config_name: liquidations_before_2026_12_12
+    data_files:
+      - "v2/liquidations/**/2026-0*.parquet"
+      - "v2/liquidations/**/2026-1[01]-*.parquet"
+      - "v2/liquidations/**/2026-12-0?.parquet"
+      - "v2/liquidations/**/2026-12-1[01].parquet"
+  - config_name: connections
+    data_files: "v2/connections/**/*.parquet"
+  - config_name: gaps
+    data_files: "v2/gaps/**/*.parquet"
   - config_name: v1_trades_binance
     data_files: "trades/binance/**/*.parquet"
 ---
@@ -58,7 +81,7 @@ cryptocurrency exchanges, recorded from their public websocket feeds and publish
 import polars as pl
 
 trades = pl.read_parquet("{HF}/v2/trades/binance/BTCUSDT/2026-12-14.parquet")
-quality = pl.read_csv("{HF}/v2/coverage/summary.csv")   # every series, every day
+quality = pl.read_parquet("{HF}/v2/coverage/summary.parquet")   # every series, every day
 ```
 
 To rebuild the order book at any moment, start from a snapshot and apply the updates in
@@ -76,7 +99,7 @@ order (`crypto-lob-stream` does this with `reconstruct`).
 | `snapshots` | price level of a full book | `timestamp_ms`, `exchange`, `asset`, `side`, `price`, `quantity`, `last_update_id` |
 | `gaps` | detected sequence break | `timestamp_ms`, `expected_update_id`, `received_update_id`, `gap_size` |
 | `connections` | connect or disconnect | `timestamp_ms`, `feed`, `event`, `detail` |
-| `funding`, `funding_settlements`, `open_interest`, `liquidations` | futures event | see the files |
+| `funding`, `funding_settlements`, `open_interest`, `liquidations` | futures event | see the files; from 12 Dec 2026 `liquidations` adds `order_type`, `time_in_force`, `order_status`, `avg_price`, `last_filled_qty`, `filled_qty_cum` (two viewer subsets, one per column set) |
 
 `timestamp_ms` is when we received the message (UTC, ms); `exchange_ts` is the exchange's
 own time. Rows are in arrival order. Binance, Bybit and OKX carry real update ids, so a lost
@@ -85,7 +108,7 @@ ordering keys only.
 
 ## Data quality
 
-Each day has `v2/coverage/<YYYY-MM-DD>.csv`, and `v2/coverage/summary.csv` collects them all.
+Each day has `v2/coverage/<YYYY-MM-DD>.csv`, and `v2/coverage/summary.csv` (also as `summary.parquet`) collects them all.
 For every order-book series, measured on the exchange's own clock:
 
 | Column | Meaning |

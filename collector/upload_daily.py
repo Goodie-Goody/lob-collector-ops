@@ -338,13 +338,62 @@ def add_to_summary(api, day, made):
     rows = [r for r in rows if r.get("day") != day.isoformat()] + today
     rows.sort(key=lambda r: (r.get("day", ""), r.get("series", "")))
     fields = ["day"] + list(dict.fromkeys(k for r in rows for k in r if k != "day"))
+    return made + write_summary(rows)
+
+
+SUMMARY_PARQUET = f"{PREFIX}/coverage/summary.parquet"
+
+
+def _typed_column(values):
+    """Numbers as float64 when every non-empty value is a number, else text."""
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    vals = [None if v in (None, "") else v for v in values]
+    nums = [num(v) for v in vals]
+    if all(n is not None for n, v in zip(nums, vals) if v is not None) and any(v is not None for v in vals):
+        return pa.array(nums, type=pa.float64())
+    return pa.array([None if v is None else str(v) for v in vals], type=pa.string())
+
+
+def write_summary(rows):
+    """The running table as CSV (for people) and Parquet (for the Dataset Viewer:
+    typed columns, nothing for it to guess)."""
+    fields = ["day"] + list(dict.fromkeys(k for r in rows for k in r if k != "day"))
     out = STAGE / SUMMARY
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", newline="") as fh:
+    with open(out, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    return made + [out]
+    cols = {f: (pa.array([r.get(f) or None for r in rows], type=pa.string()) if f in ("day", "series", "table")
+                else _typed_column([r.get(f) for r in rows])) for f in fields}
+    outp = STAGE / SUMMARY_PARQUET
+    pq.write_table(pa.table(cols), outp, compression="zstd")
+    return [out, outp]
+
+
+def republish_summary():
+    """Rewrite summary.csv and summary.parquet from the published table (or the day
+    files if it is missing or damaged) and upload both. Changes no data."""
+    from huggingface_hub import HfApi, hf_hub_download
+    api = HfApi(token=token())
+    try:
+        with open(hf_hub_download(REPO, SUMMARY, repo_type="dataset", token=token(), force_download=True),
+                  newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        if not rows or not all(k in rows[0] for k in SUMMARY_KEYS):
+            rows = summary_from_day_files(api)
+    except Exception:  # noqa: BLE001 - missing or unreadable: rebuild
+        rows = summary_from_day_files(api)
+    rows.sort(key=lambda r: (r.get("day", ""), r.get("series", "")))
+    made = write_summary(rows)
+    paths = [p.relative_to(STAGE).as_posix() for p in made]
+    api.upload_folder(folder_path=str(STAGE), repo_id=REPO, repo_type="dataset", allow_patterns=paths,
+                      commit_message=f"{PREFIX}: coverage summary as CSV and Parquet")
+    log(f"republished {', '.join(paths)} ({len(rows)} rows)")
 
 
 def upload_day(day, made):
@@ -436,12 +485,16 @@ def run_main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="allow a day before START_DAY or re-upload")
     ap.add_argument("--check-token", action="store_true")
+    ap.add_argument("--republish-summary", action="store_true",
+                    help="rewrite v2/coverage/summary.csv and .parquet from what is published; uploads only those")
     ap.add_argument("--coverage-only", action="store_true",
                     help="with --day: rebuild and re-upload only that day's coverage CSV")
     args = ap.parse_args()
 
     if args.check_token:
         return check_token()
+    if args.republish_summary:
+        return republish_summary()
 
     st = load_state()
     yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
