@@ -47,6 +47,28 @@ def _trades_configs():
             f"  - config_name: trades_before_{tag}\n    data_files:\n{f(before)}")
 
 
+RECORDERS = [
+    # (period, recorder, what it means for the files)
+    ("Jun to Aug 2026 (v1, top-level folders)", "the earlier v1 recorder",
+     "Binance spot only; no exchange timestamps"),
+    ("20 Aug to 11 Dec 2026", "crypto-lob-stream {GCP_VERSION} on Google Cloud",
+     "exchange timestamps (`exchange_ts`); basic liquidation fields; no connection log"),
+    ("12 Dec 2026 onwards", "crypto-lob-stream 0.10.0 on Oracle Cloud",
+     "adds the `connections` table, full liquidation fields and funding settlements"),
+]
+GCP_VERSION = "0.9.x"   # set from the Google recorder's install record
+
+
+def _recorder_table():
+    rows = ["| Period | Recorded with | Files |", "|---|---|---|"]
+    rows += [f"| {a} | {b.format(GCP_VERSION=GCP_VERSION)} | {c} |" for a, b, c in RECORDERS]
+    if TRADES_FILL_COUNT_FROM:
+        rows.append(f"| {TRADES_FILL_COUNT_FROM} onwards | crypto-lob-stream 0.11.0 on Oracle Cloud | "
+                    "adds `trades.fill_count` (exact OKX trade counts) |")
+    return "\n".join(rows)
+
+
+RECORDER_TABLE = _recorder_table()
 TRADES_CONFIGS = _trades_configs()
 CARD = f"""---
 pretty_name: Crypto LOB Stream (multi-exchange order books and trades)
@@ -186,6 +208,18 @@ For every order-book series, measured on the exchange's own clock:
 | `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
 | `delay_p99_s`, `delay_max_s` | delivery delay, `timestamp_ms` - `exchange_ts`, in seconds: its 99th percentile over the day (estimated from an even sample of up to 2,000 messages per file) and its exact maximum. Late is not lost. |
 
+**Checking a download.** Each day also has `v2/manifests/<YYYY-MM-DD>.csv` (from 16 Dec 2026),
+listing every file of that day with its size, row count and SHA-256:
+
+```python
+import hashlib, polars as pl
+from huggingface_hub import hf_hub_download
+man = pl.read_csv("{HF}/v2/manifests/2026-12-16.csv")
+for path, sha in man.select("path", "sha256").iter_rows():
+    local = hf_hub_download("{REPO}", path, repo_type="dataset")
+    assert hashlib.sha256(open(local, "rb").read()).hexdigest() == sha, path
+```
+
 A typical day: 99.9%+ available, with outages of a few seconds when an exchange drops the
 connection (OKX about three times a day). Nothing is patched or filled in.
 
@@ -194,6 +228,13 @@ connection (OKX about three times a day). Nothing is patched or filled in.
 * Series added on 12 Dec 2026 start that evening; their earlier days are partial.
 * No v2 data for 1 Nov to 6 Dec 2026 (the recorder was off).
 * 20 to 29 Aug 2026: the earlier recorder was unstable; most days are empty or a few minutes long.
+
+## Which recorder made which files
+
+Columns were added as the recorder improved, so what a file contains depends on when it
+was recorded:
+
+{RECORDER_TABLE}
 
 ## v1 (Binance BTC, ETH, SOL; June to August 2026)
 

@@ -17,6 +17,7 @@ than KEEP_DAYS, so a failed upload never loses data.
 """
 import argparse
 import csv
+import hashlib
 import json
 import re
 import shutil
@@ -242,7 +243,7 @@ def build_day(day, dest_root=None, publish=True):
         dest_root = STAGE / PREFIX
         if STAGE.exists():
             shutil.rmtree(STAGE)
-    made, cov = [], []
+    made, cov, nrows = [], [], {}
     for series, paths in sorted(files_by_series(day, publish).items()):
         dest = dest_root / series / f"{day.isoformat()}.parquet"
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -251,6 +252,7 @@ def build_day(day, dest_root=None, publish=True):
             dest.unlink(missing_ok=True)
             continue
         made.append(dest)
+        nrows[dest] = n
         table = series.split("/", 1)[0]
         fmt = lambda ms: datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%M:%S")  # noqa: E731
         row = {"series": series, "table": table, "rows": n,
@@ -280,7 +282,32 @@ def build_day(day, dest_root=None, publish=True):
             w.writeheader()
             w.writerows(cov)
         made.append(cpath)
+    if nrows:
+        made.append(write_manifest(day, dest_root, nrows))
     return made, cov
+
+
+def _sha256(path, chunk=1 << 20):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(chunk), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def write_manifest(day, dest_root, nrows):
+    """v2/manifests/<day>.csv: every data file of the day with its size, row count and
+    SHA-256, so a download can be checked in one step (the coverage CSV is listed by
+    its own path in the coverage folder and is not included)."""
+    mdir = dest_root / "manifests"
+    mdir.mkdir(parents=True, exist_ok=True)
+    mpath = mdir / f"{day.isoformat()}.csv"
+    with open(mpath, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["path", "bytes", "rows", "sha256"])
+        for f in sorted(nrows):
+            w.writerow([f"{PREFIX}/" + f.relative_to(dest_root).as_posix(), f.stat().st_size, nrows[f], _sha256(f)])
+    return mpath
 
 
 def token():
