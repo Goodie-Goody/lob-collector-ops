@@ -157,8 +157,9 @@ email **{CONTACT}**. It will be taken down promptly, no questions asked.
 }}
 ```
 
-The DOI points to the dataset as a whole; the data grow every day, so for exact
-reproducibility also give the date range you used, or the commit you downloaded.
+The DOI was minted at revision `7cf9495` (15 Dec 2026) and opens this page, which keeps
+growing every day. To pin exactly what you used, also give the date range, or the commit
+you downloaded (`revision=` in `huggingface_hub` / `datasets`).
 
 Questions and corrections: {CONTACT}, or open a discussion on this page.
 """
