@@ -51,17 +51,20 @@ RECORDERS = [
     # (period, recorder, what it means for the files)
     ("Jun to Aug 2026 (v1, top-level folders)", "the earlier v1 recorder",
      "Binance spot only; no exchange timestamps"),
-    ("20 Aug to 11 Dec 2026", "crypto-lob-stream {GCP_VERSION} on Google Cloud",
-     "exchange timestamps (`exchange_ts`); basic liquidation fields; no connection log"),
+    ("20 Aug to 31 Oct 2026", "crypto-lob-stream 0.9.0 to 0.9.2 on Google Cloud",
+     "exchange timestamps (`exchange_ts`); basic liquidation fields; no connection log. "
+     "A file-overwrite bug, fixed in 0.9.2 (released 30 Aug), affects 20 to 29 Aug"),
+    ("1 Nov to 6 Dec 2026", "recorder off", "no data"),
+    ("7 to 11 Dec 2026", "crypto-lob-stream 0.9.3 on Google Cloud (from 7 Dec 14:16 UTC)",
+     "as above"),
     ("12 Dec 2026 onwards", "crypto-lob-stream 0.10.0 on Oracle Cloud",
      "adds the `connections` table, full liquidation fields and funding settlements"),
 ]
-GCP_VERSION = "0.9.x"   # set from the Google recorder's install record
 
 
 def _recorder_table():
     rows = ["| Period | Recorded with | Files |", "|---|---|---|"]
-    rows += [f"| {a} | {b.format(GCP_VERSION=GCP_VERSION)} | {c} |" for a, b, c in RECORDERS]
+    rows += [f"| {a} | {b} | {c} |" for a, b, c in RECORDERS]
     if TRADES_FILL_COUNT_FROM:
         rows.append(f"| {TRADES_FILL_COUNT_FROM} onwards | crypto-lob-stream 0.11.0 on Oracle Cloud | "
                     "adds `trades.fill_count` (exact OKX trade counts) |")
