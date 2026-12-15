@@ -74,6 +74,7 @@ cryptocurrency exchanges, recorded from their public websocket feeds and publish
 | Format | Parquet (zstd), one file per series per UTC day |
 | Recorded with | [crypto-lob-stream](https://pypi.org/project/crypto-lob-stream/) (open source, MIT) |
 | Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
+| DOI | [10.57967/hf/9645](https://doi.org/10.57967/hf/9645) |
 
 ## Quick start
 
@@ -147,12 +148,17 @@ email **{CONTACT}**. It will be taken down promptly, no questions asked.
 
 ```bibtex
 @misc{{kalu2026cryptolobstream,
-  author       = {{Kalu, Goodness}},
+  author       = {{Kalu, Goodness Chibueze}},
   title        = {{Crypto LOB Stream: daily multi-exchange order-book and trade data}},
   year         = {{2026}},
-  howpublished = {{\\url{{https://huggingface.co/datasets/{REPO}}}}}
+  publisher    = {{Hugging Face}},
+  doi          = {{10.57967/hf/9645}},
+  url          = {{https://huggingface.co/datasets/{REPO}}}
 }}
 ```
+
+The DOI points to the dataset as a whole; the data grow every day, so for exact
+reproducibility also give the date range you used, or the commit you downloaded.
 
 Questions and corrections: {CONTACT}, or open a discussion on this page.
 """
