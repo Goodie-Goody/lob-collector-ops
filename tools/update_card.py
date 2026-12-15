@@ -17,6 +17,37 @@ TOKEN = Path.home() / "collector" / "hf_token"
 CONTACT = "drkalugoodness@gmail.com"
 HF = f"hf://datasets/{REPO}"
 
+
+# crypto-lob-stream 0.11.0 adds trades.fill_count. Set this to the first UTC day recorded
+# with 0.11.0 on the collector (None until the upgrade): trades then shows as two viewer
+# subsets, one per column set, as liquidations does.
+TRADES_FILL_COUNT_FROM = None
+
+
+def _day_globs(table, first, last_year=2029):
+    """Globs for files of `table` on/after `first` and before it (YYYY-MM-DD)."""
+    from calendar import monthrange
+    y, m, d = map(int, first.split("-"))
+    after = [f"v2/{table}/**/{y}-{m:02d}-{k:02d}.parquet" for k in range(d, monthrange(y, m)[1] + 1)]
+    after += [f"v2/{table}/**/{y}-{k:02d}-*.parquet" for k in range(m + 1, 13)]
+    after += [f"v2/{table}/**/{k}-*.parquet" for k in range(y + 1, last_year + 1)]
+    before = [f"v2/{table}/**/{k}-*.parquet" for k in range(2020, y)]
+    before += [f"v2/{table}/**/{y}-{k:02d}-*.parquet" for k in range(1, m)]
+    before += [f"v2/{table}/**/{y}-{m:02d}-{k:02d}.parquet" for k in range(1, d)]
+    return after, before
+
+
+def _trades_configs():
+    if not TRADES_FILL_COUNT_FROM:
+        return '  - config_name: trades\n    data_files: "v2/trades/**/*.parquet"'
+    after, before = _day_globs("trades", TRADES_FILL_COUNT_FROM)
+    f = lambda xs: "\n".join(f'      - "{x}"' for x in xs)  # noqa: E731
+    tag = TRADES_FILL_COUNT_FROM.replace("-", "_")
+    return (f"  - config_name: trades\n    data_files:\n{f(after)}\n"
+            f"  - config_name: trades_before_{tag}\n    data_files:\n{f(before)}")
+
+
+TRADES_CONFIGS = _trades_configs()
 CARD = f"""---
 pretty_name: Crypto LOB Stream (multi-exchange order books and trades)
 license: cc-by-nc-sa-4.0
@@ -29,8 +60,7 @@ configs:
     default: true
   - config_name: depth
     data_files: "v2/depth/**/*.parquet"
-  - config_name: trades
-    data_files: "v2/trades/**/*.parquet"
+{TRADES_CONFIGS}
   - config_name: snapshots
     data_files: "v2/snapshots/**/*.parquet"
   - config_name: funding
@@ -118,7 +148,9 @@ it instead. On Coinbase and Kraken, select updates by `timestamp_ms` rather than
 (`BTCUSDT`, `BTC-USDT`, `BTC-USDT-SWAP`, `BTC-USD`, `BTC/USD`).
 
 * **`trades`**, one row per trade: `timestamp_ms`, `exchange_ts`, `exchange`, `asset`,
-  `trade_id`, `price`, `quantity`, `buyer_maker`
+  `trade_id`, `price`, `quantity`, `buyer_maker`; once the collector runs crypto-lob-stream
+  0.11.0 also `fill_count` (OKX can merge the fills of one taker order at one price into one
+  message; this says how many; empty on other exchanges)
 * **`depth`**, one row per changed price level: `timestamp_ms`, `exchange_ts`, `exchange`,
   `asset`, `side`, `price`, `quantity` (0 = level removed), `first_update_id`, `last_update_id`
 * **`snapshots`**, one row per price level of a full book: `timestamp_ms`, `exchange`, `asset`,

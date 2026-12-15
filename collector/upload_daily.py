@@ -169,6 +169,16 @@ def _stream_series(paths, dest, lo, hi):
     seconds with an update by our clock, seconds by the exchange's clock,
     delivery delays in ms (sampled))."""
     writer, n, tmin, tmax, secs, ex_secs, delays = None, 0, None, None, set(), set(), []
+    # One schema for the whole day: the union of every file's columns, so a column added
+    # by a newer package version (e.g. trades.fill_count in 0.11.0) is kept, and older
+    # files get it as null. Footers only; cheap.
+    schemas = []
+    for p in paths:
+        try:
+            schemas.append(pq.read_schema(p))
+        except Exception:  # noqa: BLE001 - unreadable files are skipped below
+            pass
+    union = pa.unify_schemas(schemas, promote_options="permissive") if schemas else None
     try:
         for p in paths:
             try:
@@ -181,6 +191,15 @@ def _stream_series(paths, dest, lo, hi):
             if t.num_rows == 0:
                 continue
             t = t.sort_by("timestamp_ms")
+            if union is not None and not t.schema.equals(union):
+                for f in union:
+                    if f.name not in t.column_names:
+                        t = t.append_column(f, pa.nulls(t.num_rows, type=f.type))
+                t = t.select(union.names)
+                try:
+                    t = t.cast(union)
+                except Exception:  # noqa: BLE001 - fall through to the per-file handling below
+                    pass
             if writer is None:
                 writer = pq.ParquetWriter(dest, t.schema, compression="zstd", compression_level=6)
             elif not t.schema.equals(writer.schema):
