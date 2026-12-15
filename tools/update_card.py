@@ -57,7 +57,7 @@ RECORDERS = [
     ("1 Nov to 6 Dec 2026", "recorder off", "no data"),
     ("7 to 11 Dec 2026", "crypto-lob-stream on Google Cloud: 0.9.2, then 0.9.3 from 7 Dec 14:16 UTC",
      "as above"),
-    ("12 Dec 2026 onwards", "crypto-lob-stream 0.10.0 on Oracle Cloud",
+    ("12 to 15 Dec 2026", "crypto-lob-stream 0.10.0 on Oracle Cloud",
      "adds the `connections` table, full liquidation fields and funding settlements"),
 ]
 
@@ -66,7 +66,9 @@ def _recorder_table():
     rows = ["| Period | Recorded with | Files |", "|---|---|---|"]
     rows += [f"| {a} | {b} | {c} |" for a, b, c in RECORDERS]
     if TRADES_FILL_COUNT_FROM:
-        rows.append(f"| {TRADES_FILL_COUNT_FROM} onwards | crypto-lob-stream 0.11.0 on Oracle Cloud | "
+        from datetime import date as _d
+        pretty = _d.fromisoformat(TRADES_FILL_COUNT_FROM).strftime("%-d %b %Y")
+        rows.append(f"| {pretty} onwards | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | "
                     "adds `trades.fill_count` (exact OKX trade counts) |")
     return "\n".join(rows)
 
