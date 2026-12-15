@@ -21,7 +21,7 @@ HF = f"hf://datasets/{REPO}"
 # crypto-lob-stream 0.11.0 adds trades.fill_count. Set this to the first UTC day recorded
 # with 0.11.0 on the collector (None until the upgrade): trades then shows as two viewer
 # subsets, one per column set, as liquidations does.
-TRADES_FILL_COUNT_FROM = None
+TRADES_FILL_COUNT_FROM = "2026-12-15"
 
 
 def _day_globs(table, first, last_year=2029):
@@ -211,13 +211,13 @@ For every order-book series, measured on the exchange's own clock:
 | `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
 | `delay_p99_s`, `delay_max_s` | delivery delay, `timestamp_ms` - `exchange_ts`, in seconds: its 99th percentile over the day (estimated from an even sample of up to 2,000 messages per file) and its exact maximum. Late is not lost. |
 
-**Checking a download.** Each day also has `v2/manifests/<YYYY-MM-DD>.csv` (from 16 Dec 2026),
+**Checking a download.** Each day also has `v2/manifests/<YYYY-MM-DD>.csv` (from 15 Dec 2026),
 listing every file of that day with its size, row count and SHA-256:
 
 ```python
 import hashlib, polars as pl
 from huggingface_hub import hf_hub_download
-man = pl.read_csv("{HF}/v2/manifests/2026-12-16.csv")
+man = pl.read_csv("{HF}/v2/manifests/2026-12-15.csv")
 for path, sha in man.select("path", "sha256").iter_rows():
     local = hf_hub_download("{REPO}", path, repo_type="dataset")
     assert hashlib.sha256(open(local, "rb").read()).hexdigest() == sha, path
