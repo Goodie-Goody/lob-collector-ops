@@ -234,6 +234,34 @@ connection (OKX about three times a day). Nothing is patched or filled in.
 * No v2 data for 1 Nov to 6 Dec 2026 (the recorder was off).
 * 20 to 29 Aug 2026: the earlier recorder was unstable; most days are empty or a few minutes long.
 
+## Independent validation (8 to 13 Dec 2026)
+
+To check that this capture represents the market correctly, six days of it were compared,
+minute by minute, with a second, independently recorded archive of the same feeds
+(CryptoHFTData). Both were pushed through the same order-book rebuild and feature code,
+and the pass rules were written down on 11 Dec 2026, before any December data were
+computed. Nine series: BTC, ETH and SOL spot on Binance, Bybit and OKX; 8,640 one-minute
+bars each.
+
+| Check | Result |
+|---|---|
+| Coverage | the same 8,640 minutes known in both sources on every series (0 in only one) |
+| Rebuilt book: 2-bp depth per minute | rank correlation 0.9991 to 0.9999; median difference 0, all nine series |
+| Trades per minute | rank correlation 0.992 to 0.9996 on seven series; OKX ETH 0.986 and OKX SOL 0.935, because OKX merges the fills of one taker order into one message (recorded in `fill_count` from 15 Dec 2026) |
+| Liquidity-stress events | all 11 events matched within 2 minutes, both ways |
+| A forecasting model's warning scores | rank correlation 0.9995 to 0.9999 (Binance, Bybit) and 0.954 to 0.984 (OKX); warnings agree on 99.8 to 100% of minutes |
+
+During the 4 Dec 2026 crash, minutes where 2-bp depth fell to zero appear identically in
+both sources, minute for minute.
+
+What this does and does not show: it tests the rebuilt order book through depth within
+2 bps of the mid and the trade flow at one-minute resolution. It does not compare every
+price level or every individual message, and it covers six days and three exchanges
+(Coinbase, Kraken and the futures markets were not compared). Method, rules and full
+results: [MAIC repository](https://github.com/Goodie-Goody/maic/tree/v2/docs/results/source_check),
+with the pre-registration in
+[`FRESH_DAYS_DESIGN.md`](https://github.com/Goodie-Goody/maic/blob/v2/docs/results/FRESH_DAYS_DESIGN.md).
+
 ## Which recorder made which files
 
 Columns were added as the recorder improved, so what a file contains depends on when it
