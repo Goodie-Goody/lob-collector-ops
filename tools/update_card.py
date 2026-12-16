@@ -118,12 +118,7 @@ configs:
 
 # Crypto LOB Stream
 
-[![Downloads (30 days)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream&query=%24.downloads&label=downloads%20%2830%20days%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream)
-[![Downloads (all time)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream%3Fexpand%255B%255D%3DdownloadsAllTime&query=%24.downloadsAllTime&label=downloads%20%28all%20time%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream)
-[![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F9645-blue)](https://doi.org/10.57967/hf/9645)
-[![Licence: CC BY-NC-SA 4.0](https://img.shields.io/badge/licence-CC%20BY--NC--SA%204.0-lightgrey)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
-[![Recorded with crypto-lob-stream](https://img.shields.io/pypi/v/crypto-lob-stream?label=recorded%20with%20crypto-lob-stream)](https://pypi.org/project/crypto-lob-stream/)
-[![Package downloads](https://static.pepy.tech/badge/crypto-lob-stream)](https://pepy.tech/projects/crypto-lob-stream)
+[![Downloads (30 days)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream&query=%24.downloads&label=downloads%20%2830%20days%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![Downloads (all time)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream%3Fexpand%255B%255D%3DdownloadsAllTime&query=%24.downloadsAllTime&label=downloads%20%28all%20time%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F9645-blue)](https://doi.org/10.57967/hf/9645) [![Licence: CC BY-NC-SA 4.0](https://img.shields.io/badge/licence-CC%20BY--NC--SA%204.0-lightgrey)](https://creativecommons.org/licenses/by-nc-sa/4.0/) [![Recorded with crypto-lob-stream](https://img.shields.io/pypi/v/crypto-lob-stream?label=recorded%20with%20crypto-lob-stream)](https://pypi.org/project/crypto-lob-stream/) [![Package downloads](https://img.shields.io/pepy/dt/crypto-lob-stream?label=package%20downloads)](https://pepy.tech/projects/crypto-lob-stream)
 
 Free, tick-level **order-book updates, full-book snapshots and trades** from five
 cryptocurrency exchanges, recorded from their public websocket feeds and published
