@@ -213,17 +213,30 @@ For every order-book series, measured on the exchange's own clock:
 | `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
 | `delay_p99_s`, `delay_max_s` | delivery delay, `timestamp_ms` - `exchange_ts`, in seconds: its 99th percentile over the day (estimated from an even sample of up to 2,000 messages per file) and its exact maximum. Late is not lost. |
 
-**Checking a download.** Each day also has `v2/manifests/<YYYY-MM-DD>.csv` (from 15 Dec 2026),
-listing every file of that day with its size, row count and SHA-256:
+**Checking a download.** Every day has `v2/manifests/<YYYY-MM-DD>.csv`, listing each file of
+that day with its size, row count and SHA-256, and the same hashes in `<YYYY-MM-DD>.sha256`.
+The hashes are checked against the ones Hugging Face stores before a day counts as uploaded.
+With the command-line tool, from the folder you downloaded into:
+
+```bash
+huggingface-cli download {REPO} --repo-type dataset --local-dir crypto-lob-stream \\
+    --include "v2/*/*/*/2026-12-15.parquet" "v2/manifests/2026-12-15.sha256"
+cd crypto-lob-stream && sha256sum -c v2/manifests/2026-12-15.sha256
+```
+
+Or in Python:
 
 ```python
 import hashlib, polars as pl
 from huggingface_hub import hf_hub_download
 man = pl.read_csv("{HF}/v2/manifests/2026-12-15.csv")
 for path, sha in man.select("path", "sha256").iter_rows():
-    local = hf_hub_download("{REPO}", path, repo_type="dataset")
-    assert hashlib.sha256(open(local, "rb").read()).hexdigest() == sha, path
+    with open(hf_hub_download("{REPO}", path, repo_type="dataset"), "rb") as fh:
+        assert hashlib.file_digest(fh, "sha256").hexdigest() == sha, path
 ```
+
+The checksums show that a copy is intact. To be sure you have exactly the files someone else
+used, download (and cite) a fixed revision: its commit hash pins every file in it.
 
 A typical day: 99.9%+ available, with outages of a few seconds when an exchange drops the
 connection (OKX about three times a day). Nothing is patched or filled in.

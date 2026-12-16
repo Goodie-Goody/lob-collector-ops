@@ -7,7 +7,8 @@ For every finished UTC day not yet uploaded (from START_DAY on):
      flushed just after midnight carry the day's last minutes);
   2. write a coverage CSV for the day (seconds covered, silences);
   3. upload everything to the dataset under v2/ in a single commit;
-  4. check every file arrived with the right size, then record the day.
+  4. check every file arrived with the right size and SHA-256 (as Hugging
+     Face reports it), then record the day.
 Raw files are deleted only for days that are confirmed uploaded AND older
 than KEEP_DAYS, so a failed upload never loses data.
 
@@ -283,7 +284,7 @@ def build_day(day, dest_root=None, publish=True):
             w.writerows(cov)
         made.append(cpath)
     if nrows:
-        made.append(write_manifest(day, dest_root, nrows))
+        made.extend(write_manifest(day, dest_root, nrows))
     return made, cov
 
 
@@ -295,19 +296,67 @@ def _sha256(path, chunk=1 << 20):
     return h.hexdigest()
 
 
+def _hashes(path, chunk=1 << 20):
+    """(sha256, git blob sha1) in one read. Hugging Face reports the SHA-256 for large
+    (LFS/Xet) files and the git blob id for small ones, so we need both to compare."""
+    h, g = hashlib.sha256(), hashlib.sha1()
+    g.update(f"blob {path.stat().st_size}\0".encode())
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(chunk), b""):
+            h.update(b)
+            g.update(b)
+    return h.hexdigest(), g.hexdigest()
+
+
 def write_manifest(day, dest_root, nrows):
     """v2/manifests/<day>.csv: every data file of the day with its size, row count and
     SHA-256, so a download can be checked in one step (the coverage CSV is listed by
-    its own path in the coverage folder and is not included)."""
+    its own path in the coverage folder and is not included). The same hashes go in
+    v2/manifests/<day>.sha256 in the format `sha256sum -c` reads, with paths from the
+    dataset's root. Returns both paths."""
     mdir = dest_root / "manifests"
     mdir.mkdir(parents=True, exist_ok=True)
     mpath = mdir / f"{day.isoformat()}.csv"
+    spath = mdir / f"{day.isoformat()}.sha256"
+    rows = []
+    for f in sorted(nrows):
+        rows.append((f"{PREFIX}/" + f.relative_to(dest_root).as_posix(), f.stat().st_size, nrows[f], _sha256(f)))
     with open(mpath, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["path", "bytes", "rows", "sha256"])
-        for f in sorted(nrows):
-            w.writerow([f"{PREFIX}/" + f.relative_to(dest_root).as_posix(), f.stat().st_size, nrows[f], _sha256(f)])
-    return mpath
+        w.writerows(rows)
+    spath.write_text("".join(f"{sha}  {path}\n" for path, _, _, sha in rows), encoding="utf-8")
+    return [mpath, spath]
+
+
+def verify_remote(api, paths, made):
+    """Every uploaded file must be on the Hub with our size AND our content hash:
+    the SHA-256 Hugging Face keeps for large files, or the git blob id for small ones.
+    Returns a list of problems (empty if all is well)."""
+    remote = {}
+    for i in range(0, len(paths), 100):
+        for info in api.get_paths_info(REPO, paths[i:i + 100], repo_type="dataset"):
+            remote[info.path] = info
+    bad = []
+    for p, local in zip(paths, made):
+        info = remote.get(p)
+        if info is None:
+            bad.append(f"{p}: missing")
+            continue
+        if getattr(info, "size", None) != local.stat().st_size:
+            bad.append(f"{p}: size {getattr(info, 'size', None)} != {local.stat().st_size}")
+            continue
+        sha, git = _hashes(local)
+        lfs = getattr(info, "lfs", None)
+        if lfs is not None and getattr(lfs, "sha256", None):
+            if lfs.sha256 != sha:
+                bad.append(f"{p}: sha256 differs")
+        elif getattr(info, "blob_id", None):
+            if info.blob_id != git:
+                bad.append(f"{p}: content differs")
+        else:
+            bad.append(f"{p}: the Hub reported no hash to check")
+    return bad
 
 
 def token():
@@ -450,14 +499,11 @@ def upload_day(day, made):
     api.upload_folder(folder_path=str(STAGE), repo_id=REPO, repo_type="dataset",
                       allow_patterns=paths,
                       commit_message=f"{PREFIX}: {day.isoformat()} ({len(made)} files)")
-    # Verify every file is there with the right size.
-    remote = {}
-    for i in range(0, len(paths), 100):
-        for info in api.get_paths_info(REPO, paths[i:i + 100], repo_type="dataset"):
-            remote[info.path] = getattr(info, "size", None)
-    bad = [p for p, local in zip(paths, made) if remote.get(p) != local.stat().st_size]
+    # Verify every file is there with the right size and the right content.
+    bad = verify_remote(api, paths, made)
     if bad:
-        raise RuntimeError(f"{len(bad)} files missing or wrong size on HF, e.g. {bad[:3]}")
+        # Not recorded as uploaded, so the raw files stay and the next run retries.
+        raise RuntimeError(f"{len(bad)} files did not arrive intact on HF, e.g. {bad[:3]}")
     return sum(p.stat().st_size for p in made)
 
 
@@ -591,7 +637,7 @@ def run_main():
                                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         save_state(st)
         shutil.rmtree(STAGE, ignore_errors=True)
-        report(f"{day}: uploaded and verified ({sent / 1e6:.1f} MB)")
+        report(f"{day}: uploaded and verified, sizes and checksums ({sent / 1e6:.1f} MB)")
         bad = sorted((r for r in depth if r["available_pct"] < 99.9), key=lambda r: r["available_pct"])
         for r in bad[:10]:
             report(f"   OUTAGE {r['series']}: {r['available_pct']}% available, {r['outages']} outages, "
