@@ -3,7 +3,7 @@
 
 The SHA-256 of each file is the one Hugging Face itself keeps for it; the row count
 is read from the Parquet footer (a few KB per file). Days that already have a
-manifest are left alone, so it is safe to re-run, e.g. after the backfill adds days.
+.sha256 file are left alone (a day with only the CSV gets both, rebuilt from the Hub), so it is safe to re-run, e.g. after the backfill adds days.
 
     ~/collector/venv/bin/python ~/ops/tools/backfill_manifests.py --dry-run
     ~/collector/venv/bin/python ~/ops/tools/backfill_manifests.py
@@ -39,7 +39,7 @@ def main():
 
     print("listing v2/ on the Hub ...", flush=True)
     entries = list(api.list_repo_tree(REPO, path_in_repo="v2", recursive=True, expand=True, repo_type="dataset"))
-    have = {Path(e.path).stem for e in entries if e.path.startswith("v2/manifests/") and e.path.endswith(".csv")}
+    have = {Path(e.path).stem for e in entries if e.path.startswith("v2/manifests/") and e.path.endswith(".sha256")}
     by_day = defaultdict(list)
     for e in entries:
         m = DAYFILE.match(e.path)
