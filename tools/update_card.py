@@ -254,6 +254,7 @@ connection (OKX about three times a day). Nothing is patched or filled in.
 * Series added on 12 Dec 2026 start that evening; their earlier days are partial.
 * No v2 data for 31 Oct to 6 Dec 2026 (the recorder was off).
 * No v2 data for 15 and 16 Sep 2026 (the recorder was down); 17 Sep starts late in the day.
+* 9 to 11 Dec 2026: only the nine spot series BTC, ETH and SOL on Binance, Bybit and OKX were recorded (trades, books and snapshots); every other series has no data on those days.
 * 20 to 29 Aug 2026: the earlier recorder was unstable; most days are empty or a few minutes long.
 
 ## Independent validation (8 to 13 Dec 2026)
