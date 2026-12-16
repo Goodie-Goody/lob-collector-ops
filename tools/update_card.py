@@ -132,7 +132,7 @@ cryptocurrency exchanges, recorded from their public websocket feeds and publish
 | Exchanges | Binance (spot, USDT-M futures), Bybit (spot, linear), OKX (spot, swap), Coinbase, Kraken |
 | Series | 41 (BTC, ETH, SOL, XRP, DOGE on every spot venue, plus LINK, AVAX, DOT, LTC, ADA on some) |
 | Detail | every order-book change (level 2) and every trade, millisecond timestamps |
-| Period | v2: 20 Aug 2026 onwards, a new day each night; days before 12 Dec are being added from our earlier recorder (v1: Binance only, Jun-Aug 2026) |
+| Period | v2: 20 Aug 2026 onwards, a new day each night (no data 31 Oct to 6 Dec; see known incidents). v1: Binance only, Jun-Aug 2026 |
 | Updates | daily at about 00:45 UTC |
 | Format | Parquet (zstd), one file per series per UTC day |
 | Recorded with | crypto-lob-stream, open source (MIT): [PyPI](https://pypi.org/project/crypto-lob-stream/), [GitHub](https://github.com/Goodie-Goody/crypto_lob_stream_pypi) |
