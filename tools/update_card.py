@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 REPO = "Goooddy/crypto-lob-stream"
+DICTIONARY = Path(__file__).resolve().parent.parent / "DATA_DICTIONARY.md"
 TOKEN = Path.home() / "collector" / "hf_token"
 CONTACT = "drkalugoodness@gmail.com"
 HF = f"hf://datasets/{REPO}"
@@ -171,6 +172,8 @@ it instead. On Coinbase and Kraken, select updates by `timestamp_ms` rather than
 
 ## Layout
 
+Every column, its type, unit and when it is empty: **[DATA_DICTIONARY.md](https://huggingface.co/datasets/Goooddy/crypto-lob-stream/blob/main/DATA_DICTIONARY.md)**.
+
 `v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`. Asset names follow each exchange
 (`BTCUSDT`, `BTC-USDT`, `BTC-USDT-SWAP`, `BTC-USD`, `BTC/USD`).
 
@@ -190,6 +193,9 @@ it instead. On Coinbase and Kraken, select updates by `timestamp_ms` rather than
   `open_interest`, `liquidations`. From 12 Dec 2026 `liquidations` adds `order_type`,
   `time_in_force`, `order_status`, `avg_price`, `last_filled_qty`, `filled_qty_cum` (so the
   viewer shows two subsets, one per column set).
+  **`liquidations.side` follows each exchange:** the liquidation order's side on Binance and OKX
+  (`sell` = a long was liquidated), the liquidated position's side on Bybit (`buy` = a long was
+  liquidated); see the data dictionary.
 
 **Units.** Times are integers, milliseconds since 1970-01-01 UTC. `price` is in the quote
 currency (USDT or USD). `quantity` is as the exchange sends it: the base asset (e.g. BTC) on
@@ -333,10 +339,13 @@ def main():
         return
     from huggingface_hub import HfApi
     token = TOKEN.read_text().strip()
-    HfApi(token=token).upload_file(path_or_fileobj=CARD.encode(), path_in_repo="README.md",
-                                   repo_id=REPO, repo_type="dataset",
-                                   commit_message="Dataset card for v2: layout, quality reports, licence, takedown, citation")
-    print("dataset card updated")
+    from huggingface_hub import CommitOperationAdd
+    ops = [CommitOperationAdd("README.md", CARD.encode())]
+    if DICTIONARY.exists():
+        ops.append(CommitOperationAdd("DATA_DICTIONARY.md", DICTIONARY.read_bytes()))
+    HfApi(token=token).create_commit(REPO, operations=ops, repo_type="dataset",
+                                     commit_message="Dataset card and data dictionary for v2")
+    print("dataset card updated" + (" (with DATA_DICTIONARY.md)" if DICTIONARY.exists() else ""))
 
 
 if __name__ == "__main__":
