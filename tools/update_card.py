@@ -52,10 +52,10 @@ RECORDERS = [
     # (period, recorder, what it means for the files)
     ("Jun to Aug 2026 (v1, top-level folders)", "the earlier v1 recorder",
      "Binance spot only; no exchange timestamps"),
-    ("20 Aug to 31 Oct 2026", "crypto-lob-stream on Google Cloud: 0.9.0 from 21 Aug, 0.9.2 from 30 Aug",
+    ("20 Aug to 30 Oct 2026", "crypto-lob-stream on Google Cloud: 0.9.0 from 21 Aug, 0.9.2 from 30 Aug",
      "exchange timestamps (`exchange_ts`); basic liquidation fields; no connection log. "
      "A file-overwrite bug, fixed in 0.9.2 (released 30 Aug), affects 20 to 29 Aug"),
-    ("1 Nov to 6 Dec 2026", "recorder off", "no data"),
+    ("31 Oct to 6 Dec 2026", "recorder off", "no data"),
     ("7 to 11 Dec 2026", "crypto-lob-stream on Google Cloud: 0.9.2, then 0.9.3 from 7 Dec 14:16 UTC",
      "as above"),
     ("12 to 15 Dec 2026", "crypto-lob-stream 0.10.0 on Oracle Cloud",
@@ -252,7 +252,8 @@ connection (OKX about three times a day). Nothing is patched or filled in.
 **Known incidents**
 * 12 Dec 2026 ~17:45 to 13 Dec 02:39 UTC: Bybit spot not recorded (a subscription limit, fixed).
 * Series added on 12 Dec 2026 start that evening; their earlier days are partial.
-* No v2 data for 1 Nov to 6 Dec 2026 (the recorder was off).
+* No v2 data for 31 Oct to 6 Dec 2026 (the recorder was off).
+* No v2 data for 15 and 16 Sep 2026 (the recorder was down); 17 Sep starts late in the day.
 * 20 to 29 Aug 2026: the earlier recorder was unstable; most days are empty or a few minutes long.
 
 ## Independent validation (8 to 13 Dec 2026)
