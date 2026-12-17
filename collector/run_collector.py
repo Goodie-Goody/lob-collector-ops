@@ -98,6 +98,9 @@ if __name__ == "__main__":
         output="local",
         output_dir=str(APP / "data"),
         flush_interval=int(CONFIG.get("flush_interval", 120)),
+        # every group has at least one busy coin: 20 s without any message is a fault,
+        # even if the exchange still answers pings
+        max_silence=20,
         on_depth=_touch("depth"),
         on_trade=_touch("trade"),
         log_dir=str(APP / "logs" / GROUP),

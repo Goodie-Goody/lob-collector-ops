@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Oracle lob-collector setup: crypto-lob-stream 0.12.0, one process per group
+# Oracle lob-collector setup: crypto-lob-stream 0.12.2, one process per group
 # in collector/series.json, writing Parquet to local disk. Safe to re-run:
 # after editing series.json, run `git pull && bash oracle_setup.sh` again.
 set -euo pipefail
@@ -7,7 +7,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR=/home/ubuntu
 APP=$HOME_DIR/collector
-PKG_VERSION=0.12.0
+PKG_VERSION=0.12.2
 
 echo "== 1/6 System: UTC clock, packages, journal cap"
 sudo timedatectl set-timezone UTC
@@ -132,9 +132,14 @@ for unit in $(systemctl list-units --all --plain --no-legend 'lob-collector@*' |
     rm -f "$APP/status-$g.json"
   fi
 done
+# One group at a time, 20 s apart: each feed is off for a few seconds, never all at once.
+n=0
 for g in $COLLECTOR_GROUPS; do
+  [ $n -eq 0 ] || sleep 20
+  n=$((n + 1))
   sudo systemctl enable -q "lob-collector@$g.service"
   sudo systemctl restart "lob-collector@$g.service"
+  echo "   restarted $g ($n)"
 done
 sudo systemctl enable -q --now lob-health.timer
 if [ -f "$APP/hf_token" ]; then
