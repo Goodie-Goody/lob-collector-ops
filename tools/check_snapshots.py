@@ -54,6 +54,7 @@ def check(exchange, c):
                 rows += rows_of(depth[i][1])
                 i += 1
             c["step backs in receive time"] += sum(b["timestamp_ms"] < a["timestamp_ms"] for a, b in zip(rows, rows[1:]))
+            whole = bool(rows) and rows[-1]["timestamp_ms"] >= at + AFTER     # else the next file isn't saved yet
             rows = [r for r in rows if at <= r["timestamp_ms"] <= at + AFTER]
             if not rows:
                 c["snapshots with no updates after them"] += 1
@@ -62,6 +63,7 @@ def check(exchange, c):
             true, rebuilt, seen = dict(level), dict(level), 0
             for r in rows:
                 key = (r["side"], r["price"])
+                changes = (true.get(key) or 0) != r["quantity"]
                 true[key] = r["quantity"]
                 if r["last_update_id"] > anchor:
                     rebuilt[key] = r["quantity"]
@@ -69,8 +71,13 @@ def check(exchange, c):
                     seen += 1
                     c["updates skipped"] += 1
                     c["  of these, same millisecond as the snapshot"] += r["last_update_id"] == anchor
-                    c["  of these, change the book"] += (level.get(key) or 0) != r["quantity"]
+                    c["  of these, change the book"] += changes
             c["snapshots with a skipped update"] += seen > 0
+            if not whole:
+                c["snapshots without a full minute after them"] += 1
+                continue
+            # Kraken drops its deepest levels without saying so. They are not removed here, so if
+            # Kraken ever has skipped updates, this can count a level that is no longer in its book.
             wrong = sum((true[k] or 0) != (rebuilt.get(k) or 0) for k in true)
             c["snapshots still wrong a minute later"] += wrong > 0
             c["  price levels wrong in them"] += wrong
@@ -82,5 +89,5 @@ for ex in ("coinbase", "kraken"):
     print(f"\n{ex}")
     for k in ("snapshots checked", "snapshots with no updates after them", "snapshots with a skipped update",
               "updates skipped", "  of these, same millisecond as the snapshot", "  of these, change the book",
-              "snapshots still wrong a minute later", "  price levels wrong in them", "step backs in receive time"):
+              "snapshots without a full minute after them", "snapshots still wrong a minute later", "  price levels wrong in them", "step backs in receive time"):
         print(f"  {k:<46}{count[k]:>8}")
