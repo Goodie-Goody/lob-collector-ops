@@ -141,7 +141,7 @@ has one-minute depth, order-flow, cost and volatility features built from this d
 | Series | 41 (BTC, ETH, SOL, XRP, DOGE on every spot venue, plus LINK, AVAX, DOT, LTC, ADA on some) |
 | Detail | every order-book change (level 2) and every trade, millisecond timestamps |
 | Size | about one billion order-book rows on a busy day (1.03 billion on 16 Dec 2026, about 6 GB) |
-| Period | v2: 20 Aug 2026 onwards, a new day each night (no data 31 Oct to 6 Dec; see known incidents). v1: Binance only, Jun-Aug 2026 |
+| Period | v2: 20 Aug 2026 onwards, a new day each night (no data 31 Oct to 6 Dec; see missing days). v1: Binance only, Jun-Aug 2026 |
 | Updates | daily at about 00:45 UTC |
 | Format | Parquet (zstd), one file per series per UTC day |
 | Recorded with | crypto-lob-stream, open source (MIT): [PyPI](https://pypi.org/project/crypto-lob-stream/), [GitHub](https://github.com/Goodie-Goody/crypto_lob_stream_pypi) |
@@ -183,43 +183,47 @@ it instead. On Coinbase and Kraken, select updates by `timestamp_ms` rather than
 Kraken drops levels beyond the recorded depth without saying so: use `max_depth=25` for days
 before 17 Dec 2026 and 100 after it (see the data dictionary).
 
-## Layout
+## What is in it
 
-Every column, its type, unit and when it is empty: **[DATA_DICTIONARY.md](https://huggingface.co/datasets/Goooddy/crypto-lob-stream/blob/main/DATA_DICTIONARY.md)**.
-
-`v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`. Asset names follow each exchange
+`v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`, with asset names as each exchange writes them
 (`BTCUSDT`, `BTC-USDT`, `BTC-USDT-SWAP`, `BTC-USD`, `BTC/USD`).
 
-* **`trades`**, one row per trade: `timestamp_ms`, `exchange_ts`, `exchange`, `asset`,
-  `trade_id`, `price`, `quantity`, `buyer_maker`; once the collector runs crypto-lob-stream
-  0.11.0 also `fill_count` (OKX can merge the fills of one taker order at one price into one
-  message; this says how many; empty on other exchanges)
-* **`depth`**, one row per changed price level: `timestamp_ms`, `exchange_ts`, `exchange`,
-  `asset`, `side`, `price`, `quantity` (0 = level removed), `first_update_id`, `last_update_id`
-* **`snapshots`**, one row per price level of a full book: `timestamp_ms`, `exchange`, `asset`,
-  `side`, `price`, `quantity`, `last_update_id`
-* **`gaps`**, one row per detected sequence break: `timestamp_ms`, `expected_update_id`,
-  `received_update_id`, `gap_size`
-* **`connections`** (from 12 Dec 2026), one row per connect or disconnect: `timestamp_ms`,
-  `feed`, `event`, `detail`
-* **Futures only:** `funding` (mark price, funding rate, next funding time), `funding_settlements`,
-  `open_interest`, `liquidations`. From 12 Dec 2026 `liquidations` adds `order_type`,
-  `time_in_force`, `order_status`, `avg_price`, `last_filled_qty`, `filled_qty_cum` (so the
-  viewer shows two subsets, one per column set).
-  **`liquidations.side` follows each exchange:** the liquidation order's side on Binance and OKX
-  (`sell` = a long was liquidated), the liquidated position's side on Bybit (`buy` = a long was
-  liquidated); see the data dictionary.
+| Table | One row is | Where |
+|---|---|---|
+| `trades` | a trade | all |
+| `depth` | a changed price level; `quantity` is the new total, 0 = level removed | all |
+| `snapshots` | a price level of a full order book | all |
+| `gaps` | a detected break in the message sequence | Binance, Bybit, OKX |
+| `connections` | a connect or disconnect of the recorder | all, from 12 Dec 2026 |
+| `funding`, `open_interest`, `liquidations` | a predicted funding rate; an open-interest reading; a forced liquidation | futures |
+| `funding_settlements` | a settled funding rate | Binance futures, from 12 Dec 2026 |
 
-**Units.** Times are integers, milliseconds since 1970-01-01 UTC. `price` is in the quote
-currency (USDT or USD). `quantity` is as the exchange sends it: the base asset (e.g. BTC) on
-spot markets and Binance and Bybit futures, but **contracts** on OKX swaps (see OKX's contract
-size for each instrument). `side` is `bid` or `ask`; `buyer_maker` is true when the seller
-was the aggressor.
+Every column, its type, unit and when it is empty: **[data dictionary](https://huggingface.co/datasets/Goooddy/crypto-lob-stream/blob/main/DATA_DICTIONARY.md)**.
 
-`timestamp_ms` is when we received the message (UTC, ms); `exchange_ts` is the exchange's
-own time. Rows are in arrival order. Binance, Bybit and OKX carry real update ids, so a lost
-message shows up as a `gaps` row followed by a fresh snapshot. Coinbase and Kraken ids are
-ordering keys only.
+**Know before you use it**
+
+* **Two clocks.** `timestamp_ms` is when we received the message, `exchange_ts` is the exchange's own time. Both are
+  milliseconds since 1970-01-01 UTC. Rows are in arrival order.
+* **OKX swaps are in contracts.** Every other `quantity` is in the base asset (e.g. BTC). Prices are in USDT or USD.
+* **`buyer_maker` is true when the seller was the aggressor.**
+* **`liquidations.side` follows each exchange.** It is the liquidation order's side on Binance and OKX (`sell` = a long
+  was liquidated), but the liquidated position's side on Bybit (`buy` = a long was liquidated).
+* **Lost messages.** Binance, Bybit and OKX number their updates, so a lost message shows up as a `gaps` row followed by
+  a fresh snapshot. Coinbase and Kraken don't; their update ids only give the order.
+* **Two subsets for one table.** `trades` gained a column on 15 Dec 2026 and `liquidations` on 12 Dec 2026, so the viewer
+  shows the files before and after separately.
+
+## Missing days and known incidents
+
+| When (UTC) | What |
+|---|---|
+| 20 to 29 Aug 2026 | The earlier recorder was unstable; most days are empty or a few minutes long |
+| 15 and 16 Sep 2026 | No data (the recorder was down); 17 Sep starts late in the day |
+| 31 Oct to 6 Dec 2026 | No data (the recorder was off) |
+| 9 to 11 Dec 2026 | Only BTC, ETH and SOL spot on Binance, Bybit and OKX (trades, books and snapshots) |
+| 12 Dec 2026 | Series added that day start in the evening |
+| 12 Dec ~17:45 to 13 Dec 02:39 | Bybit spot not recorded (a subscription limit, fixed) |
+| Before 17 Dec 2026 | `funding` for `bybit_linear` has only about six rows a day: the recorder dropped Bybit's partial updates (fixed in crypto-lob-stream 0.12.0). Its other tables are complete |
 
 ## Data quality
 
@@ -232,7 +236,12 @@ For every order-book series, measured on the exchange's own clock:
 | `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
 | `delay_p99_s`, `delay_max_s` | delivery delay, `timestamp_ms` - `exchange_ts`, in seconds: its 99th percentile over the day (estimated from an even sample of up to 2,000 messages per file) and its exact maximum. Late is not lost. |
 
-**Checking a download.** Every day has `v2/manifests/<YYYY-MM-DD>.csv`, listing each file of
+A typical day: 99.9%+ available, with outages of a few seconds when an exchange drops the
+connection (OKX about three times a day). Nothing is patched or filled in.
+
+## Checking a download
+
+Every day has `v2/manifests/<YYYY-MM-DD>.csv`, listing each file of
 that day with its size, row count and SHA-256, and the same hashes in `<YYYY-MM-DD>.sha256`.
 The hashes are checked against the ones Hugging Face stores before a day counts as uploaded.
 With the command-line tool, from the folder you downloaded into:
@@ -256,18 +265,6 @@ for path, sha in man.select("path", "sha256").iter_rows():
 
 The checksums show that a copy is intact. To be sure you have exactly the files someone else
 used, download (and cite) a fixed revision: its commit hash pins every file in it.
-
-A typical day: 99.9%+ available, with outages of a few seconds when an exchange drops the
-connection (OKX about three times a day). Nothing is patched or filled in.
-
-**Known incidents**
-* Before 17 Dec 2026, `funding` for `bybit_linear` has only about six rows a day: the recorder dropped Bybit's partial updates (fixed in crypto-lob-stream 0.12.0). Its other tables are complete.
-* 12 Dec 2026 ~17:45 to 13 Dec 02:39 UTC: Bybit spot not recorded (a subscription limit, fixed).
-* Series added on 12 Dec 2026 start that evening; their earlier days are partial.
-* No v2 data for 31 Oct to 6 Dec 2026 (the recorder was off).
-* No v2 data for 15 and 16 Sep 2026 (the recorder was down); 17 Sep starts late in the day.
-* 9 to 11 Dec 2026: only the nine spot series BTC, ETH and SOL on Binance, Bybit and OKX were recorded (trades, books and snapshots); every other series has no data on those days.
-* 20 to 29 Aug 2026: the earlier recorder was unstable; most days are empty or a few minutes long.
 
 ## Independent validation (8 to 13 Dec 2026)
 
