@@ -11,7 +11,7 @@ configs:
   - config_name: perpetuals
     data_files: "perpetuals/**/*.parquet"
   - config_name: quality
-    data_files: "quality/*.csv"
+    data_files: "quality/*.parquet"
 ---
 
 # Crypto LOB Features
@@ -41,7 +41,7 @@ rebuilt and checked.
 import polars as pl
 
 btc = pl.read_parquet("hf://datasets/Goooddy/crypto-lob-stream-features/spot/binance/BTCUSDT/*.parquet")
-good = btc.filter((pl.col("qc_book_valid_frac") >= 0.9) & pl.col("qc_trades_warm"))
+good = btc.filter((pl.col("qc_book_valid_frac") >= 0.9) & (pl.col("qc_book_outage_s") == 0) & pl.col("qc_trades_warm"))
 ```
 
 Files are `spot/<exchange>/<SYMBOL>/<YYYY-MM-DD>.parquet` and `perpetuals/<exchange>/<SYMBOL>/...`,
@@ -102,19 +102,23 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 | Columns | Meaning |
 |---|---|
-| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a trustworthy book; seconds lost to a recording outage |
+| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a complete, in-sequence book; seconds lost to a recording outage. **Check both** (see below) |
 | `qc_trades_present`, `qc_trades_warm` | trades were recorded; the longest window is full |
 | `qc_book_depth_{k}bps_coverage`, `qc_slip_{n}k_coverage` | share of the minute in which the recorded book reached far enough |
 | `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min` | further checks on the rebuilt book |
 | `qc_funding_age_s`, `qc_oi_age_s`, `qc_liq_known` | age of the futures values used; the liquidation feed was alive, so zero means none |
 
-`quality/<YYYY-MM-DD>.csv` sums up each series and day. A series is left out of a day if its book was
-never valid, was crossed more than 1% of the time, or sat too far from the trades; the CSV says so.
+`quality/<YYYY-MM-DD>.csv` (and the same as `.parquet`) sums up each series and day. A series is left out of a day if its book was
+never valid, was crossed more than 1% of the time, or sat too far from the trades; the report says so.
 
 ## Know before you use it
 
 * **Two different OFIs.** `OFI_{w}s` is the imbalance of trades. `ofi_book_*` is the imbalance of changes in the
   book, which is what most papers call OFI.
+* **Outages on Binance, Bybit and OKX spot.** When the connection drops, the last known book stands still until the
+  reconnect. On these three, the depth, spread and `book_imbalance_2bps` columns, `mid_last` and `qc_book_valid_frac` keep
+  counting that frozen book, because they follow the rules of an earlier study. `qc_book_outage_s` shows the seconds
+  affected: keep minutes where it is 0. On every other feed those seconds are already left out.
 * **`eff_spread_bps` is not a fee-like cost.** Books arrive in batches (every 100 ms on Binance), so on coins with a
   one-tick spread it mostly measures how far the price moved since the last book update.
 * **Bybit perpetuals before 17 Dec 2026:** `funding_rate` is mostly empty, and BTC depth within 2 bps is almost never
