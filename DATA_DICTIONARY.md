@@ -153,7 +153,7 @@ The **predicted** funding rate for the next settlement, as the exchange streams 
 | `exchange`, `asset` | string | see conventions | never |
 | `mark_price` | float64 | mark price | always on `okx_swap` (OKX's funding channel has no mark price) |
 | `funding_rate` | float64 | predicted rate for the next settlement, as a fraction (0.0001 = 0.01%) | never |
-| `next_funding_ms` | int64 | time of the next settlement, ms since 1970-01-01 UTC | never |
+| `next_funding_ms` | int64 | time of the coming settlement, the one `funding_rate` is for, ms since 1970-01-01 UTC. **Too late on `okx_swap`, see below** | never |
 
 How often: Binance about every second (`markPrice@1s`); Bybit up to once a second from 17 Dec
 2026; OKX when OKX pushes an update (about once a minute).
@@ -161,6 +161,10 @@ How often: Binance about every second (`markPrice@1s`); Bybit up to once a secon
 **Bybit before 17 Dec 2026 is nearly empty**, about six rows a day, one at each connection. Bybit
 sends only the fields that changed, and the recorder kept a row only when all three came together
 (fixed in crypto-lob-stream 0.12.0). Open interest, trades, books and liquidations were not affected.
+
+**`next_funding_ms` on `okx_swap` is one settlement too late** in everything recorded before
+crypto-lob-stream 0.12.4: it holds the settlement after the coming one. Subtract one funding interval,
+normally 8 hours. The published files are left as they were recorded; `funding_rate` is right.
 
 ### `funding_settlements` (from 12 Dec 2026, Binance futures only)
 

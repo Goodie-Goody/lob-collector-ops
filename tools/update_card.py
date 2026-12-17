@@ -223,6 +223,7 @@ Every column, its type, unit and when it is empty: **[data dictionary](https://h
 | 9 to 11 Dec 2026 | Only BTC, ETH and SOL spot on Binance, Bybit and OKX (trades, books and snapshots) |
 | 12 Dec 2026 | Series added that day start in the evening |
 | 12 Dec ~17:45 to 13 Dec 02:39 | Bybit spot not recorded (a subscription limit, fixed) |
+| Recorded before crypto-lob-stream 0.12.4 | `next_funding_ms` on `okx_swap` is one settlement too late (subtract 8 hours); the rate itself is right |
 | Before 17 Dec 2026 | `funding` for `bybit_linear` has only about six rows a day: the recorder dropped Bybit's partial updates (fixed in crypto-lob-stream 0.12.0). Its other tables are complete |
 
 ## Data quality
