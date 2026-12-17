@@ -56,3 +56,4 @@ None are stored here. Keep them as files on the VM only:
 - `~/collector/mail_to`: address that ntfy forwards alerts to (optional)
 - `~/collector/mail_from`, `mail_pass`: only for the Gmail SMTP fallback
 - `~/collector/hf_token`: a fine-grained Hugging Face token with write access to the dataset only
+- `~/collector/hf_token_features`: a second fine-grained token, for `Goooddy/crypto-lob-stream-features` only. Save it with `~/collector/venv/bin/python ~/ops/tools/set_features_token.py`, which never shows it
