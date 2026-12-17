@@ -78,8 +78,18 @@ What the update ids are, by exchange:
 | `kraken` | message time (ms) | message time (ms) | **no**: an ordering key only |
 
 Book depth captured: Binance and Binance futures every changed level (100 ms batches);
-Coinbase the full book; OKX 400 levels per side; Bybit 50 levels per side; Kraken 25 levels
-per side.
+Coinbase the full book; OKX 400 levels per side; Bybit spot 50 levels per side. Two were
+deepened with crypto-lob-stream 0.12.0 on 17 Dec 2026 (the restart is in `connections`):
+
+| | Before | From the restart on 17 Dec 2026 |
+|---|---|---|
+| `bybit_linear` | 50 levels, sent every 20 ms | 200 levels, sent every 100 ms |
+| `kraken` | 25 levels | 100 levels |
+
+**Kraken does not announce levels that fall out of the recorded depth.** After each message, cut
+your book to that depth (25 before the change, 100 after) on each side, or dropped levels stay in
+it as orders that no longer exist. Each snapshot has exactly that many levels per side, so it tells
+you which applies. crypto-lob-stream 0.12.0 does this for you in `reconstruct()` and in its features.
 
 ## `snapshots`
 
@@ -145,8 +155,12 @@ The **predicted** funding rate for the next settlement, as the exchange streams 
 | `funding_rate` | float64 | predicted rate for the next settlement, as a fraction (0.0001 = 0.01%) | never |
 | `next_funding_ms` | int64 | time of the next settlement, ms since 1970-01-01 UTC | never |
 
-How often: Binance about every second (`markPrice@1s`); Bybit whenever its ticker message
-carries all three fields; OKX when OKX pushes an update.
+How often: Binance about every second (`markPrice@1s`); Bybit up to once a second from 17 Dec
+2026; OKX when OKX pushes an update (about once a minute).
+
+**Bybit before 17 Dec 2026 is nearly empty**, about six rows a day, one at each connection. Bybit
+sends only the fields that changed, and the recorder kept a row only when all three came together
+(fixed in crypto-lob-stream 0.12.0). Open interest, trades, books and liquidations were not affected.
 
 ### `funding_settlements` (from 12 Dec 2026, Binance futures only)
 
