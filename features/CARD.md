@@ -31,7 +31,7 @@ rebuilt and checked.
 | Spot | Binance, Bybit, OKX, Coinbase, Kraken: 142 columns |
 | Perpetuals | Binance USDT-M, Bybit linear, OKX swap: the same 142 plus 24 for funding, open interest and liquidations |
 | Coins | BTC, ETH, SOL on every feed; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some |
-| Period | from 16 Dec 2026, updated nightly; earlier days (20 Aug to 30 Oct and 7 to 15 Dec 2026) are being added |
+| Period | from 16 Dec 2026, updated nightly; earlier days (30 Aug to 30 Oct and 7 to 15 Dec 2026) are being added, newest first |
 | Format | Parquet, one file per series per UTC day, always 1,440 rows |
 | Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
 
@@ -120,6 +120,9 @@ never valid, was crossed more than 1% of the time, or sat too far from the trade
 * **Bybit perpetuals before 17 Dec 2026:** `funding_rate` is mostly empty, and BTC depth within 2 bps is almost never
   known (50 price levels were recorded; 200 since).
 * **Kraken before 17 Dec 2026:** depth within 2 bps is known about three quarters of the time on BTC (25 levels; 100 since).
+* **Days that do not exist:** 15 and 16 Sep, and 31 Oct to 6 Dec 2026 (the recorder was off). 30 Aug starts at 15:10 UTC
+  and 17 Sep late in the day. 9 to 11 Dec has only BTC, ETH and SOL spot on Binance, Bybit and OKX, and the series added
+  on 12 Dec start that evening. Bybit spot is missing from 17:45 UTC on 12 Dec to 02:39 on 13 Dec. Minutes without data are empty rows.
 * **OKX** sends no mark price. **Binance** sends at most one liquidation per symbol per second, so its totals are a lower bound.
 * Order-flow columns depend on how often an exchange sends its book, so compare them across exchanges with care.
 

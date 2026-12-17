@@ -48,6 +48,15 @@ bash ~/ops/features/setup.sh --on     # switch the nightly timer on (--off: off)
 journalctl -u lob-features --since today
 ```
 
+**Old days** (before 16 Dec 2026): `features/old_days.py` does the same from the raw files on Hugging Face, one series at a time, deleting each download after use. It runs in the background for a few days, stands still for the nightly jobs (00:15 to 01:20 UTC, and while either is running) and carries on where it was after a stop or reboot.
+
+```bash
+~/features/venv/bin/python ~/features/old_days.py --plan               # days, series, GB; does nothing
+~/features/venv/bin/python ~/features/old_days.py --check 2026-12-16   # built from Hugging Face = built from our own files?
+bash ~/ops/features/setup.sh --old-on                                  # start (--old-off: stop)
+journalctl -u lob-features-old -f
+```
+
 A series is withheld if its book was never valid, was crossed over 1% of the time, or sat further from the trades than both 5 bps and its own spread.
 
 ## Notifications

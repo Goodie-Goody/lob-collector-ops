@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Features for the days before the nightly job began, from the raw files on Hugging Face.
+
+Same code, checks and upload as the nightly job (features_daily.py); only the source
+differs. For each old day: download one series, build it, delete the download, next
+series; then publish the day in one commit. Runs for a few days in the background:
+
+  * stands still from 00:15 to 01:20 UTC and whenever the nightly raw upload or the
+    nightly features job is running;
+  * remembers what is done, down to the series, so it can be stopped at any time;
+  * reads the public raw dataset only, and never touches the collector's files.
+
+Newest stretch first, each from its first day to its last, because a day carries on
+from the book of the day before.
+
+  old_days.py                     do everything that is left
+  old_days.py --plan              show what would be done; download and upload nothing
+  old_days.py --check 2026-12-16  build one day from Hugging Face and compare it with the
+                                  nightly job's own files; upload nothing
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent
+CHECK = "--check" in sys.argv
+NIGHTLY = Path(os.environ.get("FEATURES_DIR", Path.home() / "features"))
+OLD = NIGHTLY / ("old_check" if CHECK else "old")       # its own work folder and record of days done
+DOWN = OLD / "download"
+os.environ["FEATURES_DIR"], os.environ["FEATURES_SRC"] = str(OLD), str(DOWN / "v2")
+sys.path.insert(0, str(APP))
+import features_daily as fd  # noqa: E402  (reads the two settings above)
+
+RAW = "Goooddy/crypto-lob-stream"
+DAYFILE = re.compile(r"^v2/([^/]+)/([^/]+)/(.+)/(\d{4}-\d{2}-\d{2})\.parquet$")
+TABLES = ("depth", "snapshots", "trades", "funding", "open_interest", "liquidations")
+QUIET = ((0, 15), (1, 20))          # UTC; the raw upload starts 00:30, the features job 01:15
+NIGHTLY_JOBS = ("lob-upload.service", "lob-features.service")
+KRAKEN_LOOKBACK = 7                 # days to look back for Kraken's last full book
+MIN_FREE_GB = 15
+TELL_EVERY = 10                     # days between messages to the phone
+CHECK_SERIES = ["binance.SOLUSDT", "bybit.SOLUSDT", "okx.SOLUSDT", "coinbase.SOLUSD", "kraken.SOLUSD",
+                "binance_futures.SOLUSDT", "bybit_linear.SOLUSDT", "okx_swap.SOLUSDT"]
+
+
+def retry(what, fn, tries=6):
+    for i in range(tries):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 - network trouble of any kind: wait and try again
+            if i == tries - 1:
+                raise
+            fd.log(f"{what}: {type(e).__name__}, trying again in {30 * 2 ** i} s")
+            time.sleep(30 * 2 ** i)
+
+
+def listing():
+    """{day: {series: {table: (path, bytes, sha256)}}} of the raw files on the Hub."""
+    from crypto_lob_stream.venues import FEATURE_VENUES, canonical_series
+    from huggingface_hub import HfApi
+    out = {}
+    for e in retry("list of raw files", lambda: list(HfApi(token=False).list_repo_tree(
+            RAW, path_in_repo="v2", recursive=True, expand=False, repo_type="dataset"))):
+        m = DAYFILE.match(e.path)
+        if not m or m.group(1) not in TABLES or m.group(2) not in FEATURE_VENUES:
+            continue
+        table, venue, asset, day = m.groups()
+        sid = canonical_series(f"{venue}.{asset.replace('-', '') if venue == 'okx' else asset}")
+        lfs = getattr(e, "lfs", None)
+        out.setdefault(date.fromisoformat(day), {}).setdefault(sid, {})[table] = (
+            e.path, e.size, getattr(lfs, "sha256", None))
+    return out
+
+
+def buildable(files, day):
+    """Series with order-book updates and trades that day (20 to 26 Aug has snapshots only)."""
+    from crypto_lob_stream.venues import FEATURE_VENUES
+    s = [sid for sid, t in files.get(day, {}).items() if "depth" in t and "trades" in t]
+    return sorted(s, key=lambda x: (FEATURE_VENUES.index(x.partition(".")[0]), x))
+
+
+def old_days(files):
+    """Every buildable day before the nightly job began, newest stretch first."""
+    stretches = []
+    for d in sorted(d for d in files if d < fd.START_DAY and buildable(files, d)):
+        if stretches and d - stretches[-1][-1] == timedelta(days=1):
+            stretches[-1].append(d)
+        else:
+            stretches.append([d])
+    return [d for s in reversed(stretches) for d in s]
+
+
+def wait_turn():
+    """Return once neither nightly job is running nor about to."""
+    said = False
+    while True:
+        now = datetime.now(timezone.utc)
+        if not (QUIET[0] <= (now.hour, now.minute) < QUIET[1] or any(fd.upload_running(j) for j in NIGHTLY_JOBS)):
+            if said:
+                fd.log("nightly jobs finished; carrying on")
+            return
+        if not said:
+            fd.log("waiting for the nightly jobs")
+            said = True
+        time.sleep(60)
+
+
+def needed(files, sid, day):
+    """Files to download to build this series on this day."""
+    get = lambda d: files.get(d, {}).get(sid, {})  # noqa: E731
+    first = day if fd.chained(sid, day) else day - timedelta(days=1)
+    want = list(get(day).values()) + (list(get(first).values()) if first != day else [])
+    if sid.startswith("kraken."):
+        # Kraken's book is replayed from its last full copy before the first day
+        back = []
+        for i in range(1, KRAKEN_LOOKBACK + 1):
+            t = get(first - timedelta(days=i))
+            back += [t[k] for k in ("depth", "snapshots") if k in t]
+            if "snapshots" in t:
+                want += back
+                break
+    return want
+
+
+def fetch(files, sid, day):
+    from huggingface_hub import hf_hub_download
+    wait_turn()
+    shutil.rmtree(DOWN, ignore_errors=True)
+    DOWN.mkdir(parents=True)
+    if shutil.disk_usage(DOWN).free < MIN_FREE_GB * 1e9:
+        raise RuntimeError(f"less than {MIN_FREE_GB} GB free on disk; stopped so the collector keeps its space")
+
+    def one(path, size, sha):
+        p = Path(hf_hub_download(RAW, path, repo_type="dataset", local_dir=DOWN, token=False))
+        ok = p.stat().st_size == size
+        if ok and sha:
+            with open(p, "rb") as fh:
+                h = hashlib.sha256()
+                for b in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(b)
+            ok = h.hexdigest() == sha
+        if not ok:
+            p.unlink()
+            shutil.rmtree(DOWN / ".cache", ignore_errors=True)
+            raise RuntimeError(f"{path} arrived damaged")
+    for f in needed(files, sid, day):
+        retry(f[0], lambda f=f: one(*f))
+
+
+def run_all(files, send):
+    st, told, problems = fd.load_state(), [], []
+    todo = [d for d in old_days(files) if str(d) not in st["done"]]
+    fd.log(f"{len(todo)} old days to do")
+    for i, day in enumerate(todo):
+        t0 = time.time()
+        rows = fd.build_day(day, series=buildable(files, day), prepare=lambda s, d: fetch(files, s, d))
+        good = [r for r in rows if r.get("published")]
+        made = fd.stage(day, rows)                   # a day with no good series still gets its quality file
+        wait_turn()
+        size = retry(f"upload of {day}", lambda: fd.upload(day, made))
+        st["done"][str(day)] = {"series": len(good), "bytes": size,
+                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        fd.save_state(st)
+        shutil.rmtree(fd.STAGE, ignore_errors=True)
+        fd.cleanup(day)
+        line = f"{day}: {len(good)} of {len(rows)} series, {size / 1e6:.1f} MB, {(time.time() - t0) / 60:.0f} min"
+        fd.log(line)
+        told.append(line)
+        problems += [f"   NOT PUBLISHED {day} {r['series']}: {r.get('detail')}" for r in rows if not r.get("published")]
+        left = len(todo) - i - 1
+        if len(told) == TELL_EVERY or not left:
+            send(f"old features: {left} days left" if left else "old features: ALL DONE", "\n".join(told + problems))
+            told, problems = [], []
+    shutil.rmtree(DOWN, ignore_errors=True)
+    if todo:
+        shutil.rmtree(fd.WORK, ignore_errors=True)   # everything is published; only the record of days stays
+
+
+def check(files, day, series):
+    """Built from Hugging Face = built from the collector's own files?"""
+    import polars as pl
+    shutil.rmtree(OLD, ignore_errors=True)
+    fd.WORK.mkdir(parents=True)
+    worst = 0
+    for sid in series:
+        theirs = NIGHTLY / "work" / "features" / sid / f"{day}.parquet"
+        if not theirs.exists():
+            print(f"{sid}: the nightly job has no file for {day} here; skipped")
+            continue
+        fetch(files, sid, day)
+        r = fd.run_series(sid, day)
+        if r["status"] != "ok":
+            print(f"{sid}: FAILED {r.get('detail')}", flush=True)
+            worst = 1
+            continue
+        a, b = pl.read_parquet(fd.paths(sid, day)["features"]), pl.read_parquet(theirs)
+        bad = [c for c in b.columns if c not in a.columns or not _same(a[c], b[c])]
+        worst = worst or bool(bad)
+        print(f"{sid}: " + (f"DIFFERENT in {len(bad)} columns, e.g. {bad[:6]}" if bad or a.shape != b.shape
+                            else f"same ({b.width} columns, {b.height} minutes)") + f"  {r['seconds']} s", flush=True)
+    shutil.rmtree(OLD, ignore_errors=True)
+    return worst
+
+
+def _same(x, y):
+    if x.len() != y.len() or (x.is_null() != y.is_null()).any():
+        return False
+    if x.dtype.is_float():
+        return not ((x - y).abs() > 1e-9 * y.abs().clip(1e-6)).fill_null(False).any()
+    return x.equals(y, null_equal=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--check", type=date.fromisoformat, metavar="DAY")
+    ap.add_argument("--series", nargs="+", default=CHECK_SERIES, help="with --check")
+    a = ap.parse_args()
+    if a.check:
+        sys.exit(check(listing(), a.check, a.series))
+    if a.plan:
+        files, total = listing(), 0
+        done = fd.load_state()["done"]
+        for d in old_days(files):
+            s = buildable(files, d)
+            gb = sum(f[1] for x in s for f in files[d][x].values()) / 1e9
+            total += 0 if str(d) in done else gb
+            print(f"{d}  {len(s):>2} series  {gb:5.2f} GB" + ("  done" if str(d) in done else ""))
+        print(f"{len(old_days(files))} days, {total:.0f} GB still to read")
+        return
+    fd.WORK.mkdir(parents=True, exist_ok=True)
+    send = fd.collector_module("notify").send
+    try:
+        run_all(listing(), send)
+    except Exception as e:
+        fd.log(f"FAILED: {type(e).__name__}: {e}")
+        send("PROBLEM: old features stopped", f"{type(e).__name__}: {e}\nIt tries again in an hour; nothing is lost.")
+        raise
+
+
+if __name__ == "__main__":
+    main()
