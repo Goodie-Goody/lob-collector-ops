@@ -238,7 +238,7 @@ One row per series per day (`summary` adds a `day` column and keeps `depth` seri
 | `rows` | rows in that day's file |
 | `first_utc`, `last_utc` | time of the first and last row (HH:MM:SS UTC) |
 | `available_pct` | share of the day the book stream was **not** broken (order books only) |
-| `outages`, `outage_s`, `longest_outage_s` | real gaps: the stream broke and came back with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ minutes |
+| `outages`, `outage_s`, `longest_outage_s` | real gaps: the stream broke and came back with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ minutes. From 17 Dec 2026 this includes breaks of 1 to 2 seconds that end in a fresh snapshot (the recorder now reconnects at once; before, every break lasted 5 seconds or more). Breaks of under a second are only in the `connections` table |
 | `quiet_stretches`, `quiet_s`, `longest_quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing data**) |
 | `update_seconds_pct` | share of the day's seconds with at least one book update |
 | `clock` | `exchange` if measured on `exchange_ts`, `receive` if on `timestamp_ms` |
