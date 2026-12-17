@@ -121,7 +121,7 @@ configs:
 
 # Crypto LOB Stream
 
-[![Downloads (30 days)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream&query=%24.downloads&label=downloads%20%2830%20days%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![Downloads (all time)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream%3Fexpand%255B%255D%3DdownloadsAllTime&query=%24.downloadsAllTime&label=downloads%20%28all%20time%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F9645-blue)](https://doi.org/10.57967/hf/9645) [![Licence: CC BY-NC-SA 4.0](https://img.shields.io/badge/licence-CC%20BY--NC--SA%204.0-lightgrey)](https://creativecommons.org/licenses/by-nc-sa/4.0/) [![Recorded with crypto-lob-stream](https://img.shields.io/pypi/v/crypto-lob-stream?label=recorded%20with%20crypto-lob-stream)](https://pypi.org/project/crypto-lob-stream/) [![Package downloads](https://img.shields.io/pepy/dt/crypto-lob-stream?label=package%20downloads)](https://pepy.tech/projects/crypto-lob-stream)
+[![Downloads (30 days)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream&query=%24.downloads&label=downloads%20%2830%20days%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![Downloads (all time)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream%3Fexpand%255B%255D%3DdownloadsAllTime&query=%24.downloadsAllTime&label=downloads%20%28all%20time%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F12530-blue)](https://doi.org/10.57967/hf/12530) [![Licence: CC BY-NC-SA 4.0](https://img.shields.io/badge/licence-CC%20BY--NC--SA%204.0-lightgrey)](https://creativecommons.org/licenses/by-nc-sa/4.0/) [![Recorded with crypto-lob-stream](https://img.shields.io/pypi/v/crypto-lob-stream?label=recorded%20with%20crypto-lob-stream)](https://pypi.org/project/crypto-lob-stream/) [![Package downloads](https://img.shields.io/pepy/dt/crypto-lob-stream?label=package%20downloads)](https://pepy.tech/projects/crypto-lob-stream)
 
 Free, tick-level **order-book updates, full-book snapshots and trades** from five
 cryptocurrency exchanges, recorded from their public websocket feeds and published
@@ -146,7 +146,7 @@ has one-minute depth, order-flow, cost and volatility features built from this d
 | Format | Parquet (zstd), one file per series per UTC day |
 | Recorded with | crypto-lob-stream, open source (MIT): [PyPI](https://pypi.org/project/crypto-lob-stream/), [GitHub](https://github.com/Goodie-Goody/crypto_lob_stream_pypi) |
 | Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
-| DOI | [10.57967/hf/9645](https://doi.org/10.57967/hf/9645) |
+| DOI | [10.57967/hf/12530](https://doi.org/10.57967/hf/12530) |
 
 ## Quick start
 
@@ -333,13 +333,14 @@ email **{CONTACT}**. It will be taken down promptly, no questions asked.
   title        = {{Crypto LOB Stream: daily multi-exchange order-book and trade data}},
   year         = {{2026}},
   publisher    = {{Hugging Face}},
-  doi          = {{10.57967/hf/9645}},
+  doi          = {{10.57967/hf/12530}},
   url          = {{https://huggingface.co/datasets/{REPO}}}
 }}
 ```
 
-The DOI was minted at revision `7cf9495` (15 Dec 2026) and opens this page, which keeps
-growing every day. To pin exactly what you used, also give the date range, or the commit
+The DOI was minted on 17 Dec 2026 at revision `414ed79` (all data to 16 Dec 2026) and opens this page,
+which keeps growing every day. An older DOI, 10.57967/hf/9645, belongs to an early Binance-only version
+of this dataset; please cite the new one. To pin exactly what you used, also give the date range, or the commit
 you downloaded (`revision=` in `huggingface_hub` / `datasets`).
 
 Questions and corrections: {CONTACT}, or open a discussion on this page.
