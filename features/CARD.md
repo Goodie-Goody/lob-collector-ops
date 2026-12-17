@@ -59,6 +59,25 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
   book did not reach far enough.
 * There is no target column. Make your own from later rows, and split by time.
 
+## Know before you use it
+
+* **Two different OFIs.** `OFI_{w}s` is the imbalance of trades. `ofi_book_*` is the imbalance of changes in the
+  book, which is what most papers call OFI.
+* **Outages on Binance, Bybit and OKX spot.** When the connection drops, the last known book stands still until the
+  reconnect. On these three, the depth, spread and `book_imbalance_2bps` columns, `mid_last` and `qc_book_valid_frac` keep
+  counting that frozen book, because they follow the rules of an earlier study. `qc_book_outage_s` shows the seconds
+  affected: keep minutes where it is 0. On every other feed those seconds are already left out.
+* **`eff_spread_bps` is not a fee-like cost.** Books arrive in batches (every 100 ms on Binance), so on coins with a
+  one-tick spread it mostly measures how far the price moved since the last book update.
+* **Bybit perpetuals before 17 Dec 2026:** `funding_rate` is mostly empty, and BTC depth within 2 bps is almost never
+  known (50 price levels were recorded; 200 since).
+* **Kraken before 17 Dec 2026:** depth within 2 bps is known about three quarters of the time on BTC (25 levels; 100 since).
+* **Days that do not exist:** 15 and 16 Sep, and 31 Oct to 6 Dec 2026 (the recorder was off). 30 Aug starts at 15:10 UTC
+  and 17 Sep late in the day. 9 to 11 Dec has only BTC, ETH and SOL spot on Binance, Bybit and OKX, and the series added
+  on 12 Dec start that evening. Bybit spot is missing from 17:45 UTC on 12 Dec to 02:39 on 13 Dec. Minutes without data are empty rows.
+* **OKX** sends no mark price. **Binance** sends at most one liquidation per symbol per second, so its totals are a lower bound.
+* Order-flow columns depend on how often an exchange sends its book, so compare them across exchanges with care.
+
 ## Columns
 
 **Order book**
@@ -102,7 +121,7 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 | Columns | Meaning |
 |---|---|
-| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a complete, in-sequence book; seconds lost to a recording outage. **Check both** (see below) |
+| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a complete, in-sequence book; seconds lost to a recording outage. **Check both** (see outages, above) |
 | `qc_trades_present`, `qc_trades_warm` | trades were recorded; the longest window is full |
 | `qc_book_depth_{k}bps_coverage`, `qc_slip_{n}k_coverage` | share of the minute in which the recorded book reached far enough |
 | `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min` | further checks on the rebuilt book |
@@ -110,25 +129,6 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 `quality/<YYYY-MM-DD>.csv` (and the same as `.parquet`) sums up each series and day. A series is left out of a day if its book was
 never valid, was crossed more than 1% of the time, or sat too far from the trades; the report says so.
-
-## Know before you use it
-
-* **Two different OFIs.** `OFI_{w}s` is the imbalance of trades. `ofi_book_*` is the imbalance of changes in the
-  book, which is what most papers call OFI.
-* **Outages on Binance, Bybit and OKX spot.** When the connection drops, the last known book stands still until the
-  reconnect. On these three, the depth, spread and `book_imbalance_2bps` columns, `mid_last` and `qc_book_valid_frac` keep
-  counting that frozen book, because they follow the rules of an earlier study. `qc_book_outage_s` shows the seconds
-  affected: keep minutes where it is 0. On every other feed those seconds are already left out.
-* **`eff_spread_bps` is not a fee-like cost.** Books arrive in batches (every 100 ms on Binance), so on coins with a
-  one-tick spread it mostly measures how far the price moved since the last book update.
-* **Bybit perpetuals before 17 Dec 2026:** `funding_rate` is mostly empty, and BTC depth within 2 bps is almost never
-  known (50 price levels were recorded; 200 since).
-* **Kraken before 17 Dec 2026:** depth within 2 bps is known about three quarters of the time on BTC (25 levels; 100 since).
-* **Days that do not exist:** 15 and 16 Sep, and 31 Oct to 6 Dec 2026 (the recorder was off). 30 Aug starts at 15:10 UTC
-  and 17 Sep late in the day. 9 to 11 Dec has only BTC, ETH and SOL spot on Binance, Bybit and OKX, and the series added
-  on 12 Dec start that evening. Bybit spot is missing from 17:45 UTC on 12 Dec to 02:39 on 13 Dec. Minutes without data are empty rows.
-* **OKX** sends no mark price. **Binance** sends at most one liquidation per symbol per second, so its totals are a lower bound.
-* Order-flow columns depend on how often an exchange sends its book, so compare them across exchanges with care.
 
 ## How it was checked
 
