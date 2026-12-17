@@ -40,7 +40,7 @@ TOKEN = APP / "hf_token"
 REPO = "Goooddy/crypto-lob-stream"
 PREFIX = "v2"
 START_DAY = date(2026, 12, 12)   # earlier days come from the GCP backfill
-KEEP_DAYS = 7
+KEEP_DAYS = 5
 # Exchanges whose data is published. Since 14 Dec 2026: every exchange we capture
 # (the owner's decision, with a public commitment on the dataset card to take any
 # exchange's data down on request). Set a set of names here to publish only those;

@@ -30,7 +30,7 @@ It covers every series found on disk and writes `gap_report_silences.csv` and `g
 
 ## Daily Hugging Face upload
 
-At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet file per series, writes a coverage CSV, writes a manifest of SHA-256 checksums, uploads them to `Goooddy/crypto-lob-stream` under `v2/` in one commit, and checks every file arrived with the same size and checksum as Hugging Face reports it (otherwise the day is retried the next night). `tools/backfill_manifests.py` writes manifests for days published before this existed. Raw files are deleted only for confirmed days older than 7 days.
+At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet file per series, writes a coverage CSV, writes a manifest of SHA-256 checksums, uploads them to `Goooddy/crypto-lob-stream` under `v2/` in one commit, and checks every file arrived with the same size and checksum as Hugging Face reports it (otherwise the day is retried the next night). `tools/backfill_manifests.py` writes manifests for days published before this existed. Raw files are deleted only for confirmed days older than 5 days.
 
 ```bash
 ~/collector/venv/bin/python ~/collector/upload_daily.py --check-token
