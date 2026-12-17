@@ -48,7 +48,7 @@ bash ~/ops/features/setup.sh --on     # switch the nightly timer on (--off: off)
 journalctl -u lob-features --since today
 ```
 
-A series is withheld if its book was never valid, was crossed over 1% of the time, or sat more than 5 bps from the trades.
+A series is withheld if its book was never valid, was crossed over 1% of the time, or sat further from the trades than both 5 bps and its own spread.
 
 ## Notifications
 

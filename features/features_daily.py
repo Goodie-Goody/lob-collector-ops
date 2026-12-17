@@ -165,7 +165,9 @@ def finish(sid, day, path):
         why.append("no valid order book")
     if crossed > MAX_CROSSED:
         why.append(f"book crossed {crossed:.1%} of the time")
-    if gap is not None and gap > MAX_MID_GAP_BPS:
+    # a trade normally sits half a spread from the mid, so a coin with a coarse price step
+    # (DOT: one step is many bps) is judged against its own spread
+    if gap is not None and gap > max(MAX_MID_GAP_BPS, out["spread_bps"] or 0):
         why.append(f"mid {gap:.1f} bps from trades")
     out["published"] = not why
     if why:
