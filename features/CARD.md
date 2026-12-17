@@ -61,22 +61,14 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 ## Know before you use it
 
-* **Two different OFIs.** `OFI_{w}s` is the imbalance of trades. `ofi_book_*` is the imbalance of changes in the
-  book, which is what most papers call OFI.
-* **Outages on Binance, Bybit and OKX spot.** When the connection drops, the last known book stands still until the
-  reconnect. On these three, the depth, spread and `book_imbalance_2bps` columns, `mid_last` and `qc_book_valid_frac` keep
-  counting that frozen book, because they follow the rules of an earlier study. `qc_book_outage_s` shows the seconds
-  affected: keep minutes where it is 0. On every other feed those seconds are already left out.
-* **`eff_spread_bps` is not a fee-like cost.** Books arrive in batches (every 100 ms on Binance), so on coins with a
-  one-tick spread it mostly measures how far the price moved since the last book update.
-* **Bybit perpetuals before 17 Dec 2026:** `funding_rate` is mostly empty, and BTC depth within 2 bps is almost never
-  known (50 price levels were recorded; 200 since).
-* **Kraken before 17 Dec 2026:** depth within 2 bps is known about three quarters of the time on BTC (25 levels; 100 since).
-* **Days that do not exist:** 15 and 16 Sep, and 31 Oct to 6 Dec 2026 (the recorder was off). 30 Aug starts at 15:10 UTC
-  and 17 Sep late in the day. 9 to 11 Dec has only BTC, ETH and SOL spot on Binance, Bybit and OKX, and the series added
-  on 12 Dec start that evening. Bybit spot is missing from 17:45 UTC on 12 Dec to 02:39 on 13 Dec. Minutes without data are empty rows.
-* **OKX** sends no mark price. **Binance** sends at most one liquidation per symbol per second, so its totals are a lower bound.
-* Order-flow columns depend on how often an exchange sends its book, so compare them across exchanges with care.
+* **Keep minutes where `qc_book_outage_s` is 0**, as in the example above. During an outage, some Binance, Bybit and OKX
+  spot columns hold the last known book.
+* **There are two order-flow imbalances.** `OFI_*` is the imbalance of trades. `ofi_book_*` is the imbalance of changes
+  in the book, which is what most papers mean.
+* **Before 17 Dec 2026**, Bybit perpetuals have hardly any funding rates, and BTC depth within 2 bps is often unknown on
+  Bybit perpetuals and Kraken, where fewer price levels were recorded.
+* **Missing days:** 15 and 16 Sep, and 31 Oct to 6 Dec 2026. 9 to 11 Dec has only BTC, ETH and SOL spot on Binance, Bybit
+  and OKX. A minute without data is an empty row.
 
 ## Columns
 
@@ -106,22 +98,22 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 | `RV_{w}s` | realised volatility from trade-to-trade returns |
 | `ILLIQ_{w}s`, `Kyle_lambda_{300,900}s` | price movement per unit of volume; slope of returns on signed volume |
 | `size_HHI_{w}s` | concentration of trade sizes (1 = one trade made all the volume) |
-| `eff_spread_bps`, `eff_spread_bps_{w}s` | twice the distance of trades from the mid just before them |
+| `eff_spread_bps`, `eff_spread_bps_{w}s` | twice the distance of trades from the mid just before them. With books sent every 100 ms, this is mostly the price moving between updates, not a cost |
 | `sum_sq_qty`, `sum_sq_r`, `sum_abs_r` | per-minute sums the windows are built from |
 
 **Perpetuals only**
 
 | Columns | Meaning |
 |---|---|
-| `funding_rate`, `mark_price`, `mark_dev_bps` | latest predicted funding rate and mark price, and the mark against the last trade |
+| `funding_rate`, `mark_price`, `mark_dev_bps` | latest predicted funding rate and mark price (OKX sends none), and the mark against the last trade |
 | `oi_base`, `oi_quote`, `oi_chg_{w}s` | open interest, and its log change |
-| `liq_{long,short}_{quote,n}`, `liq_{long,short}_quote_{w}s`, `liq_share_{w}s` | value and number of long and short **positions** liquidated; liquidated value as a share of traded value |
+| `liq_{long,short}_{quote,n}`, `liq_{long,short}_quote_{w}s`, `liq_share_{w}s` | value and number of long and short **positions** liquidated; liquidated value as a share of traded value. Binance reports at most one a second |
 
 **Quality**
 
 | Columns | Meaning |
 |---|---|
-| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a complete, in-sequence book; seconds lost to a recording outage. **Check both** (see outages, above) |
+| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a complete, in-sequence book; seconds lost to a recording outage. |
 | `qc_trades_present`, `qc_trades_warm` | trades were recorded; the longest window is full |
 | `qc_book_depth_{k}bps_coverage`, `qc_slip_{n}k_coverage` | share of the minute in which the recorded book reached far enough |
 | `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min` | further checks on the rebuilt book |
@@ -132,13 +124,9 @@ never valid, was crossed more than 1% of the time, or sat too far from the trade
 
 ## How it was checked
 
-* BTC on all eight feeds, 13 Dec 2026: no crossed books, the median mid within about 0.01 bps of the last trade, and minute
-  returns correlated 0.98 to 0.99 with Binance spot.
-* For BTC, ETH and SOL spot on Binance, Bybit and OKX, features from this recorder were compared with an independent
-  recording of the same markets over six days: 2-bp depth had a rank correlation of at least 0.999. See
-  [the raw dataset's card](https://huggingface.co/datasets/Goooddy/crypto-lob-stream). The perpetuals, Coinbase and
-  Kraken have **not** been compared with a second recording.
-* The code is tested against slow reference versions of each formula, and every uploaded file is checked against its hash.
+For BTC, ETH and SOL spot on Binance, Bybit and OKX, six days were compared with a second, independent recording: depth
+within 2 bps had a rank correlation of at least 0.999. The perpetuals, Coinbase and Kraken have not been compared yet.
+Every formula is tested against a slow reference version, and every uploaded file is checked against its hash.
 
 ## Source, licence and takedown
 

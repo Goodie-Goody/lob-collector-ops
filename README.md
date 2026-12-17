@@ -66,14 +66,13 @@ journalctl -u lob-features-old -f
 
 ## Dataset cards
 
-The cards are kept here and only reach Hugging Face when someone puts them there.
+Edit `dataset/CARD.md`, `DATA_DICTIONARY.md` or `features/CARD.md`, then publish all three:
 
-| Card | Source | To publish |
-|---|---|---|
-| Crypto LOB Stream | `tools/update_card.py`, `DATA_DICTIONARY.md` | `~/collector/venv/bin/python ~/ops/tools/update_card.py` (`--dry-run` first) |
-| Crypto LOB Features | `features/CARD.md` | copy it to the dataset's `README.md` |
+```bash
+~/collector/venv/bin/python ~/ops/tools/update_card.py
+```
 
-`tools/backfill_manifests.py` writes checksum lists for days published before there were any.
+`tools/backfill_manifests.py` writes checksum lists for days published before there were any. `tools/fix_okx_funding.py` corrected the OKX funding times recorded before crypto-lob-stream 0.12.4.
 
 ## Notifications
 
