@@ -7,7 +7,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
-PKG_VERSION=0.12.0
+PKG_VERSION=0.12.1
 
 if [ "${1:-}" = "--off" ]; then sudo systemctl disable --now lob-features.timer; echo "nightly features: off"; exit 0; fi
 
@@ -56,4 +56,4 @@ if [ "${1:-}" = "--on" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
   sudo systemctl enable -q --now lob-features.timer
 fi
-echo "features job installed; nightly timer: $(systemctl is-enabled lob-features.timer 2>/dev/null || echo off)"
+echo "features job installed; nightly timer: $(systemctl is-enabled -q lob-features.timer 2>/dev/null && echo on || echo off)"
