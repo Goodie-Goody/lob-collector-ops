@@ -37,6 +37,19 @@ At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet f
 ~/collector/venv/bin/python ~/collector/upload_daily.py --dry-run --day 2026-12-11
 ```
 
+## Nightly features
+
+`features/features_daily.py` builds per-minute features for every series with crypto-lob-stream and publishes them to [`Goooddy/crypto-lob-stream-features`](https://huggingface.co/datasets/Goooddy/crypto-lob-stream-features). It starts at 01:15 UTC, waits until the raw upload is confirmed, then builds one series at a time (at most one core and 4 GB, lowest priority). It lives in `~/features` with its own Python environment, only reads the collector's files, and never restarts the collector.
+
+```bash
+bash ~/ops/features/setup.sh          # install or update
+bash ~/ops/features/setup.sh --on     # switch the nightly timer on (--off: off)
+~/features/venv/bin/python ~/features/features_daily.py --day 2026-12-16 --no-upload   # build a day, publish nothing
+journalctl -u lob-features --since today
+```
+
+A series is withheld if its book was never valid, was crossed over 1% of the time, or sat more than 5 bps from the trades.
+
 ## Notifications
 
 Sent through [ntfy](https://ntfy.sh) if `~/collector/ntfy_topic` exists (also forwarded to `mail_to` if that file exists), otherwise through Gmail SMTP.
