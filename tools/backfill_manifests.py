@@ -1,9 +1,9 @@
-"""Write v2/manifests/<day>.csv and .sha256 for published days that have none
-(everything before 15 Dec 2026, including the GCP backfill), without downloading data.
+"""Write v2/manifests/<day>.csv and .sha256 for published days that have none, or
+whose list leaves out files that are on the Hub, without downloading data.
 
 The SHA-256 of each file is the one Hugging Face itself keeps for it; the row count
-is read from the Parquet footer (a few KB per file). Days that already have a
-.sha256 file are left alone (a day with only the CSV gets both, rebuilt from the Hub), so it is safe to re-run, e.g. after the backfill adds days.
+is read from the Parquet footer (a few KB per file). Days whose
+.sha256 lists every file are left alone, so it is safe to re-run, e.g. after the backfill adds days.
 
     ~/collector/venv/bin/python ~/ops/tools/backfill_manifests.py --dry-run
     ~/collector/venv/bin/python ~/ops/tools/backfill_manifests.py
@@ -23,7 +23,8 @@ from pathlib import Path
 
 REPO = "Goooddy/crypto-lob-stream"
 TOKEN = Path.home() / "collector" / "hf_token"
-DAYFILE = re.compile(r"^v2/(?!coverage/|manifests/)[^/]+/[^/]+/[^/]+/(\d{4}-\d{2}-\d{2})\.parquet$")
+# Kraken assets are two folders deep (BTC/USD)
+DAYFILE = re.compile(r"^v2/(?!coverage/|manifests/)[^/]+/[^/]+/(?:[^/]+/){1,2}(\d{4}-\d{2}-\d{2})\.parquet$")
 
 
 def main():
@@ -40,16 +41,24 @@ def main():
     print("listing v2/ on the Hub ...", flush=True)
     entries = list(api.list_repo_tree(REPO, path_in_repo="v2", recursive=True, expand=True, repo_type="dataset"))
     have = {Path(e.path).stem for e in entries if e.path.startswith("v2/manifests/") and e.path.endswith(".sha256")}
+    listed = lambda d: {x.split("  ", 1)[1] for x in fs.read_text(  # noqa: E731
+        f"datasets/{REPO}/v2/manifests/{d}.sha256", encoding="utf-8").splitlines() if x}
     by_day = defaultdict(list)
     for e in entries:
         m = DAYFILE.match(e.path)
-        if m and m.group(1) not in have:
+        if m:
             by_day[m.group(1)].append(e)
+    for d in sorted(have & set(by_day)):
+        missing = {e.path for e in by_day[d]} - listed(d)
+        if missing:
+            print(f"  {d}: {len(missing)} files not in its list, e.g. {min(missing)}")
+        else:
+            del by_day[d]
     if not by_day:
-        print("every published day already has a manifest")
+        print("every published day has a complete manifest")
         return 0
     n = sum(len(v) for v in by_day.values())
-    print(f"{len(by_day)} days without a manifest ({min(by_day)} .. {max(by_day)}), {n:,} files")
+    print(f"{len(by_day)} days without a complete manifest ({min(by_day)} .. {max(by_day)}), {n:,} files")
     nolfs = [e.path for v in by_day.values() for e in v if not getattr(getattr(e, "lfs", None), "sha256", None)]
     print(f"files the Hub gives a SHA-256 for: {n - len(nolfs):,} of {n:,}"
           + (f"  (missing e.g. {nolfs[:2]})" if nolfs else "  (all)"))

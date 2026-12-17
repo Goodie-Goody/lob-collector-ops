@@ -27,7 +27,7 @@ from pathlib import Path
 
 COLLECTOR = Path(os.environ.get("COLLECTOR_DIR", Path.home() / "collector"))
 HOME = Path(os.environ.get("FEATURES_DIR", Path.home() / "features"))
-SRC = COLLECTOR / "data"
+SRC = Path(os.environ.get("FEATURES_SRC", COLLECTOR / "data"))   # old_days.py points this at downloaded days
 WORK = HOME / "work"                       # raw/, features/, book_state/, extra_state/
 STAGE = HOME / "upload_stage"
 STATE = HOME / "state.json"
@@ -83,6 +83,13 @@ def raw_dirs(sid):
     return {k: root / k / sym for k in ("orderbook", "trades", "funding", "open_interest", "liquidations")}
 
 
+def chained(sid, day):
+    """Was the day before built, and are its last hours still here to carry on from?"""
+    prev = day - timedelta(days=1)
+    p = paths(sid, prev)
+    return p["book_state"].exists() and p["extra_state"].exists() and (raw_dirs(sid)["trades"] / str(prev)).is_dir()
+
+
 def build_one(sid, day):
     """Build one series-day. Returns the quality row."""
     from crypto_lob_stream.export import export_series
@@ -92,21 +99,21 @@ def build_one(sid, day):
     now, before, dirs = paths(sid, day), paths(sid, prev), raw_dirs(sid)
     # Carry on from yesterday if it was built and its last hours are still here;
     # otherwise replay the whole previous day first to warm the book and windows up.
-    chained = before["book_state"].exists() and before["extra_state"].exists() and (dirs["trades"] / str(prev)).is_dir()
-    if not chained:
+    carry_on = chained(sid, day)
+    if not carry_on:
         shutil.rmtree(dirs["orderbook"], ignore_errors=True)
         shutil.rmtree(dirs["trades"], ignore_errors=True)
-    stats = export_series(SRC, WORK, sid, day if chained else prev, day)
+    stats = export_series(SRC, WORK, sid, day if carry_on else prev, day)
     cfg = {**asdict(PAPER_FEATURES), "windows_s": list(PAPER_FEATURES.windows_s)}
     for p in now.values():
         p.parent.mkdir(parents=True, exist_ok=True)
     r = _run_series([{"sid": sid, "ym": str(day), "prev_ym": str(prev), "first": str(day), "last": str(day),
                       "raw_root": str(WORK), "data_root": str(WORK), "out": str(now["features"]),
                       "extra": True, "with_book": True, "features": cfg, "save_photos": False,
-                      "state_in": str(before["book_state"]) if chained else None,
+                      "state_in": str(before["book_state"]) if carry_on else None,
                       "state_out": str(now["book_state"])}])[0]
     row = {"series": sid, "day": str(day), "status": r["status"], "detail": r.get("detail", "")[:300],
-           "from_previous_day": chained, "seconds": r["seconds"], "peak_mb": r.get("pid_rss_mb")}
+           "from_previous_day": carry_on, "seconds": r["seconds"], "peak_mb": r.get("pid_rss_mb")}
     if r["status"] == "ok":
         row.update(finish(sid, day, now["features"]))
     else:
@@ -197,15 +204,19 @@ def run_series(sid, day):
     return {"series": sid, "day": str(day), "status": "error", "detail": f"exit {p.returncode}: {why}"[:300], "published": False}
 
 
-def build_day(day, only=None):
+def build_day(day, only=None, series=None, prepare=None):
+    """``series``: what to build (default: every series the collector has). ``prepare``
+    is called before each one, e.g. to download its files."""
     from crypto_lob_stream.venues import find_series
     qdir = WORK / "quality"
     qdir.mkdir(parents=True, exist_ok=True)
     partial = qdir / f"{day}.partial.json"     # lets an interrupted day continue
     rows = json.loads(partial.read_text()) if partial.exists() and not only else {}
-    for sid in only or find_series(SRC):
+    for sid in only or series or find_series(SRC):
         if rows.get(sid, {}).get("status") == "ok" and all(p.exists() for p in paths(sid, day).values()):
             continue
+        if prepare:
+            prepare(sid, day)
         r = rows[sid] = run_series(sid, day)
         log(f"{sid:<26} {r['status']:<7} valid {r.get('book_valid')}  outage {r.get('outage_s')} s  "
             f"{r.get('seconds')} s  {r.get('peak_mb')} MB  {r.get('detail', '')}")
@@ -265,9 +276,9 @@ def raw_uploaded(day):
         return False
 
 
-def upload_running():
+def upload_running(service="lob-upload.service"):
     try:
-        s = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", "lob-upload.service"],
+        s = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", service],
                            capture_output=True, text=True).stdout.strip()
     except FileNotFoundError:
         return False
