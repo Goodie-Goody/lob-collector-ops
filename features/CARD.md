@@ -11,7 +11,7 @@ configs:
   - config_name: perpetuals
     data_files: "perpetuals/**/*.parquet"
   - config_name: quality
-    data_files: "quality/*.csv"
+    data_files: "quality/*.parquet"
 ---
 
 # Crypto LOB Features
@@ -108,8 +108,8 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 | `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min` | further checks on the rebuilt book |
 | `qc_funding_age_s`, `qc_oi_age_s`, `qc_liq_known` | age of the futures values used; the liquidation feed was alive, so zero means none |
 
-`quality/<YYYY-MM-DD>.csv` sums up each series and day. A series is left out of a day if its book was
-never valid, was crossed more than 1% of the time, or sat too far from the trades; the CSV says so.
+`quality/<YYYY-MM-DD>.csv` (and the same as `.parquet`) sums up each series and day. A series is left out of a day if its book was
+never valid, was crossed more than 1% of the time, or sat too far from the trades; the report says so.
 
 ## Know before you use it
 

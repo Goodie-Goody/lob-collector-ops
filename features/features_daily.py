@@ -44,6 +44,9 @@ QUALITY_COLS = ["day", "series", "published", "status", "detail", "minutes", "tr
                 "book_crossed", "mid_trade_gap_bps", "outage_s", "spread_bps", "depth_2bps_quote", "depth_2bps_known",
                 "slip_100k_known", "funding_known", "open_interest_quote", "liquidations_known", "contract_size",
                 "not_trades_dropped", "repeated_trades_dropped", "from_previous_day", "seconds", "peak_mb"]
+QUALITY_TEXT = {"series", "status", "detail"}
+QUALITY_BOOL = {"published", "from_previous_day"}
+QUALITY_INT = {"minutes", "not_trades_dropped", "repeated_trades_dropped", "peak_mb"}
 REPORT = []
 
 
@@ -232,6 +235,44 @@ def build_day(day, only=None, series=None, prepare=None):
     return rows
 
 
+def quality_parquet(src, dest):
+    """The quality CSV as Parquet, with the same column types every day: Hugging Face's
+    viewer only previews a dataset whose subsets are all one file type."""
+    import polars as pl
+    f = pl.read_csv(src, infer_schema=False)
+
+    def typed(c):
+        x = pl.col(c) if c in f.columns else pl.lit(None, pl.String)
+        if c == "day":
+            x = x.str.to_date("%Y-%m-%d")
+        elif c in QUALITY_BOOL:
+            x = x == "True"
+        elif c not in QUALITY_TEXT:
+            x = x.cast(pl.Float64)
+            x = x.cast(pl.Int64) if c in QUALITY_INT else x
+        return x.alias(c)
+    f.select([typed(c) for c in QUALITY_COLS]).write_parquet(dest, compression="zstd")
+
+
+def missing_quality_parquets(api, made):
+    """Earlier days whose quality report is on the Hub as CSV only: make the Parquet copy
+    too, to go up with today's files. Never a reason to fail the day."""
+    try:
+        from huggingface_hub import hf_hub_download
+        names = {Path(e.path).name for e in api.list_repo_tree(REPO, path_in_repo="quality", repo_type="dataset")}
+        out = []
+        for n in sorted(names):
+            dest = STAGE / "quality" / f"{n[:-4]}.parquet"
+            if n.endswith(".csv") and dest.name not in names and dest not in made:
+                quality_parquet(hf_hub_download(REPO, f"quality/{n}", repo_type="dataset", token=False,
+                                                local_dir=STAGE / "earlier"), dest)
+                out.append(dest)
+        return out
+    except Exception as e:  # noqa: BLE001
+        log(f"(quality reports of earlier days not converted: {type(e).__name__})")
+        return []
+
+
 def stage(day, rows):
     shutil.rmtree(STAGE, ignore_errors=True)
     made = []
@@ -246,7 +287,8 @@ def stage(day, rows):
     q = STAGE / "quality" / f"{day}.csv"
     q.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(WORK / "quality" / f"{day}.csv", q)
-    return made + [q]
+    quality_parquet(q, q.with_suffix(".parquet"))
+    return made + [q, q.with_suffix(".parquet")]
 
 
 def collector_module(name):
@@ -258,9 +300,11 @@ def collector_module(name):
 def upload(day, made):
     from huggingface_hub import HfApi
     api = HfApi(token=TOKEN.read_text().strip())
+    n = sum(p.parent.name != "quality" for p in made)
+    made = made + missing_quality_parquets(api, made)
     rel = [p.relative_to(STAGE).as_posix() for p in made]
     api.upload_folder(folder_path=str(STAGE), repo_id=REPO, repo_type="dataset", allow_patterns=rel,
-                      commit_message=f"{day}: features for {len(made) - 1} series")
+                      commit_message=f"{day}: features for {n} series")
     up = collector_module("upload_daily")
     up.REPO = REPO                             # reuse the raw uploader's size and hash check
     bad = up.verify_remote(api, rel, made)
