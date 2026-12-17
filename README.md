@@ -10,7 +10,7 @@ cd ~/ops && git pull                                                     # later
 bash ~/ops/oracle_setup.sh
 ```
 
-The script is safe to re-run. It installs crypto-lob-stream 0.11.0 (with uvloop, the faster event loop) and runs one collector process per group (41 series, 8 exchanges, 10 groups; Bybit spot allows at most 10 topics per subscription, 2 per coin, so at most 5 coins per group) in `collector/series.json` (systemd unit `lob-collector@GROUP`), writing Parquet to `~/collector/data`. Files are flushed every `flush_interval` seconds (120 by default). A health check runs every 5 minutes.
+The script is safe to re-run. It installs crypto-lob-stream 0.12.0 (with uvloop, the faster event loop) and runs one collector process per group (41 series, 8 exchanges, 10 groups; Bybit spot allows at most 10 topics per subscription, 2 per coin, so at most 5 coins per group) in `collector/series.json` (systemd unit `lob-collector@GROUP`), writing Parquet to `~/collector/data`. Files are flushed every `flush_interval` seconds (120 by default). A health check runs every 5 minutes.
 
 To add or remove series, edit `collector/series.json` and run the setup again. Keep each exchange+asset in only one group.
 
@@ -30,7 +30,7 @@ It covers every series found on disk and writes `gap_report_silences.csv` and `g
 
 ## Daily Hugging Face upload
 
-At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet file per series, writes a coverage CSV, writes a manifest of SHA-256 checksums, uploads them to `Goooddy/crypto-lob-stream` under `v2/` in one commit, and checks every file arrived with the same size and checksum as Hugging Face reports it (otherwise the day is retried the next night). `tools/backfill_manifests.py` writes manifests for days published before this existed. Raw files are deleted only for confirmed days older than 7 days.
+At 00:30 UTC, `upload_daily.py` merges each finished day into one zstd Parquet file per series, writes a coverage CSV, writes a manifest of SHA-256 checksums, uploads them to `Goooddy/crypto-lob-stream` under `v2/` in one commit, and checks every file arrived with the same size and checksum as Hugging Face reports it (otherwise the day is retried the next night). `tools/backfill_manifests.py` writes manifests for days published before this existed. Raw files are deleted only for confirmed days older than 5 days.
 
 ```bash
 ~/collector/venv/bin/python ~/collector/upload_daily.py --check-token

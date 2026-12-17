@@ -69,8 +69,10 @@ def _recorder_table():
     if TRADES_FILL_COUNT_FROM:
         from datetime import date as _d
         pretty = _d.fromisoformat(TRADES_FILL_COUNT_FROM).strftime("%-d %b %Y")
-        rows.append(f"| {pretty} onwards | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | "
+        rows.append(f"| {pretty} to 17 Dec 2026 | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | "
                     "adds `trades.fill_count` (exact OKX trade counts) |")
+        rows.append("| 17 Dec 2026 onwards | crypto-lob-stream 0.12.0 on Oracle Cloud | Bybit linear funding up to once "
+                    "a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25) |")
     return "\n".join(rows)
 
 
@@ -171,6 +173,8 @@ bids, asks = book.top(5)          # [(price, quantity), ...], best first
 If the day has no snapshot before your time, take the last one from the previous day's file.
 If a `gaps` row falls between the snapshot and your time, start from the snapshot that follows
 it instead. On Coinbase and Kraken, select updates by `timestamp_ms` rather than update id.
+Kraken drops levels beyond the recorded depth without saying so: use `max_depth=25` for days
+before 17 Dec 2026 and 100 after it (see the data dictionary).
 
 ## Layout
 
@@ -250,6 +254,7 @@ A typical day: 99.9%+ available, with outages of a few seconds when an exchange 
 connection (OKX about three times a day). Nothing is patched or filled in.
 
 **Known incidents**
+* Before 17 Dec 2026, `funding` for `bybit_linear` has only about six rows a day: the recorder dropped Bybit's partial updates (fixed in crypto-lob-stream 0.12.0). Its other tables are complete.
 * 12 Dec 2026 ~17:45 to 13 Dec 02:39 UTC: Bybit spot not recorded (a subscription limit, fixed).
 * Series added on 12 Dec 2026 start that evening; their earlier days are partial.
 * No v2 data for 31 Oct to 6 Dec 2026 (the recorder was off).
