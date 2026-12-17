@@ -71,8 +71,9 @@ def _recorder_table():
         pretty = _d.fromisoformat(TRADES_FILL_COUNT_FROM).strftime("%-d %b %Y")
         rows.append(f"| {pretty} to 17 Dec 2026 | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | "
                     "adds `trades.fill_count` (exact OKX trade counts) |")
-        rows.append("| 17 Dec 2026 onwards | crypto-lob-stream 0.12.0 on Oracle Cloud | Bybit linear funding up to once "
-                    "a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25) |")
+        rows.append("| 17 Dec 2026 onwards | crypto-lob-stream 0.12.0 on Oracle Cloud, 0.12.2 since later the same morning | Bybit linear funding up to once "
+                    "a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25); "
+                    "0.12.2 reconnects at once after a drop instead of after 5 s |")
     return "\n".join(rows)
 
 
@@ -126,6 +127,11 @@ Free, tick-level **order-book updates, full-book snapshots and trades** from fiv
 cryptocurrency exchanges, recorded from their public websocket feeds and published
 **every day**, with a **daily data-quality report** that lists every gap.
 
+**Licence:** the data is **CC BY-NC-SA 4.0 (non-commercial use only)**. Only the recording *software* is MIT.
+
+**Want ready-made features instead?** [Crypto LOB Features](https://huggingface.co/datasets/Goooddy/crypto-lob-stream-features)
+has one-minute depth, order-flow, cost and volatility features built from this data.
+
 > **Use `v2/`.** The top-level `depth/`, `snapshots/` and `trades/` folders are the older v1
 > recording (Binance only, June to August 2026, partly overwritten by a bug); see the v1 section.
 
@@ -134,6 +140,7 @@ cryptocurrency exchanges, recorded from their public websocket feeds and publish
 | Exchanges | Binance (spot, USDT-M futures), Bybit (spot, linear), OKX (spot, swap), Coinbase, Kraken |
 | Series | 41 (BTC, ETH, SOL, XRP, DOGE on every spot venue, plus LINK, AVAX, DOT, LTC, ADA on some) |
 | Detail | every order-book change (level 2) and every trade, millisecond timestamps |
+| Size | about one billion order-book rows on a busy day (1.03 billion on 16 Dec 2026, about 6 GB) |
 | Period | v2: 20 Aug 2026 onwards, a new day each night (no data 31 Oct to 6 Dec; see known incidents). v1: Binance only, Jun-Aug 2026 |
 | Updates | daily at about 00:45 UTC |
 | Format | Parquet (zstd), one file per series per UTC day |

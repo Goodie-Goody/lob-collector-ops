@@ -70,7 +70,7 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 | `book_spread_bps_{mean,max,last}` | bid-ask spread |
 | `book_imbalance_2bps_{mean,last}`, `imb_l{1,5,10}_{mean,last}` | (bid - ask) / (bid + ask) within 2 bps, and over the best 1, 5 and 10 price levels |
 | `microprice_dev_bps_{mean,last}` | size-weighted best price against the mid |
-| `ofi_book_l{1,5,10}_quote`, `ofi_book_l{1,5,10}_{w}s` | **order-book** order-flow imbalance ([Cont, Kukanov & Stoikov](https://arxiv.org/abs/1011.6402)) over the best 1, 5, 10 levels: for the minute, and per window divided by the average size of those levels |
+| `ofi_book_l{1,5,10}_quote`, `ofi_book_l{1,5,10}_{w}s` | **order-book** order-flow imbalance ([Cont, Kukanov & Stoikov](https://doi.org/10.1093/jjfinec/nbt003)) over the best 1, 5, 10 levels: for the minute, and per window divided by the average size of those levels |
 | `{bid,ask}_{added,removed}_quote` | size added to and removed from the best 10 levels. Removed = cancelled **or** traded |
 | `slip_{buy,sell}_{10,100,500}k_bps_{mean,max}` | cost against the mid of a market order worth 10k, 100k or 500k |
 | `mid_open`, `mid_high`, `mid_low`, `mid_last`, `mid_ret_{w}s` | mid price, and its log change |
