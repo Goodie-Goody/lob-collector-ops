@@ -20,7 +20,6 @@ from the book of the day before.
 """
 import argparse
 import hashlib
-import json
 import os
 import re
 import shutil

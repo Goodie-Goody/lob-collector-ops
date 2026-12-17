@@ -223,7 +223,9 @@ def build_day(day, only=None, series=None, prepare=None):
         r = rows[sid] = run_series(sid, day)
         log(f"{sid:<26} {r['status']:<7} valid {r.get('book_valid')}  outage {r.get('outage_s')} s  "
             f"{r.get('seconds')} s  {r.get('peak_mb')} MB  {r.get('detail', '')}")
-        partial.write_text(json.dumps(rows))
+        tmp = partial.with_suffix(".tmp")         # in one step: a crash must not leave half a file
+        tmp.write_text(json.dumps(rows))
+        tmp.replace(partial)
     if only:
         return [rows[s] for s in only]
     rows = [rows[s] for s in sorted(rows)]

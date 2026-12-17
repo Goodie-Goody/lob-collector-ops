@@ -465,7 +465,6 @@ def add_to_summary(api, day, made):
     # Any other error stops the upload, so the table is never rewritten from a partial copy.
     rows = [r for r in rows if r.get("day") != day.isoformat()] + today
     rows.sort(key=lambda r: (r.get("day", ""), r.get("series", "")))
-    fields = ["day"] + list(dict.fromkeys(k for r in rows for k in r if k != "day"))
     return made + write_summary(rows)
 
 

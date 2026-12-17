@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: pin
+        run: echo "version=$(grep -oPm1 '^PKG_VERSION=["]?\K[0-9.]+' features/setup.sh)" >> "$GITHUB_OUTPUT"
+      # the package at the version the server uses, with its test data
+      - uses: actions/checkout@v4
+        with:
+          repository: Goodie-Goody/crypto_lob_stream_pypi
+          ref: v${{ steps.pin.outputs.version }}
+          path: package
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "./package[features]" pyarrow pytest ruff
+      - run: ruff check --isolated --select E9,F collector features tools tests
+      - run: pytest tests -v
+        env:
+          PACKAGE_TESTS: package/tests
