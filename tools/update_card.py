@@ -71,8 +71,9 @@ def _recorder_table():
         pretty = _d.fromisoformat(TRADES_FILL_COUNT_FROM).strftime("%-d %b %Y")
         rows.append(f"| {pretty} to 17 Dec 2026 | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | "
                     "adds `trades.fill_count` (exact OKX trade counts) |")
-        rows.append("| 17 Dec 2026 onwards | crypto-lob-stream 0.12.0 on Oracle Cloud | Bybit linear funding up to once "
-                    "a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25) |")
+        rows.append("| 17 Dec 2026 onwards | crypto-lob-stream 0.12.0 on Oracle Cloud, 0.12.2 since later the same morning | Bybit linear funding up to once "
+                    "a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25); "
+                    "0.12.2 reconnects at once after a drop instead of after 5 s |")
     return "\n".join(rows)
 
 
@@ -120,11 +121,16 @@ configs:
 
 # Crypto LOB Stream
 
-[![Downloads (30 days)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream&query=%24.downloads&label=downloads%20%2830%20days%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![Downloads (all time)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream%3Fexpand%255B%255D%3DdownloadsAllTime&query=%24.downloadsAllTime&label=downloads%20%28all%20time%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F9645-blue)](https://doi.org/10.57967/hf/9645) [![Licence: CC BY-NC-SA 4.0](https://img.shields.io/badge/licence-CC%20BY--NC--SA%204.0-lightgrey)](https://creativecommons.org/licenses/by-nc-sa/4.0/) [![Recorded with crypto-lob-stream](https://img.shields.io/pypi/v/crypto-lob-stream?label=recorded%20with%20crypto-lob-stream)](https://pypi.org/project/crypto-lob-stream/) [![Package downloads](https://img.shields.io/pepy/dt/crypto-lob-stream?label=package%20downloads)](https://pepy.tech/projects/crypto-lob-stream)
+[![Downloads (30 days)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream&query=%24.downloads&label=downloads%20%2830%20days%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![Downloads (all time)](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2FGoooddy%2Fcrypto-lob-stream%3Fexpand%255B%255D%3DdownloadsAllTime&query=%24.downloadsAllTime&label=downloads%20%28all%20time%29&logo=huggingface&color=yellow)](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) [![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F12530-blue)](https://doi.org/10.57967/hf/12530) [![Licence: CC BY-NC-SA 4.0](https://img.shields.io/badge/licence-CC%20BY--NC--SA%204.0-lightgrey)](https://creativecommons.org/licenses/by-nc-sa/4.0/) [![Recorded with crypto-lob-stream](https://img.shields.io/pypi/v/crypto-lob-stream?label=recorded%20with%20crypto-lob-stream)](https://pypi.org/project/crypto-lob-stream/) [![Package downloads](https://img.shields.io/pepy/dt/crypto-lob-stream?label=package%20downloads)](https://pepy.tech/projects/crypto-lob-stream)
 
 Free, tick-level **order-book updates, full-book snapshots and trades** from five
 cryptocurrency exchanges, recorded from their public websocket feeds and published
 **every day**, with a **daily data-quality report** that lists every gap.
+
+**Licence:** the data is **CC BY-NC-SA 4.0 (non-commercial use only)**. Only the recording *software* is MIT.
+
+**Want ready-made features instead?** [Crypto LOB Features](https://huggingface.co/datasets/Goooddy/crypto-lob-stream-features)
+has one-minute depth, order-flow, cost and volatility features built from this data.
 
 > **Use `v2/`.** The top-level `depth/`, `snapshots/` and `trades/` folders are the older v1
 > recording (Binance only, June to August 2026, partly overwritten by a bug); see the v1 section.
@@ -134,12 +140,13 @@ cryptocurrency exchanges, recorded from their public websocket feeds and publish
 | Exchanges | Binance (spot, USDT-M futures), Bybit (spot, linear), OKX (spot, swap), Coinbase, Kraken |
 | Series | 41 (BTC, ETH, SOL, XRP, DOGE on every spot venue, plus LINK, AVAX, DOT, LTC, ADA on some) |
 | Detail | every order-book change (level 2) and every trade, millisecond timestamps |
+| Size | about one billion order-book rows on a busy day (1.03 billion on 16 Dec 2026, about 6 GB) |
 | Period | v2: 20 Aug 2026 onwards, a new day each night (no data 31 Oct to 6 Dec; see known incidents). v1: Binance only, Jun-Aug 2026 |
 | Updates | daily at about 00:45 UTC |
 | Format | Parquet (zstd), one file per series per UTC day |
 | Recorded with | crypto-lob-stream, open source (MIT): [PyPI](https://pypi.org/project/crypto-lob-stream/), [GitHub](https://github.com/Goodie-Goody/crypto_lob_stream_pypi) |
 | Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
-| DOI | [10.57967/hf/9645](https://doi.org/10.57967/hf/9645) |
+| DOI | [10.57967/hf/12530](https://doi.org/10.57967/hf/12530) |
 
 ## Quick start
 
@@ -326,13 +333,14 @@ email **{CONTACT}**. It will be taken down promptly, no questions asked.
   title        = {{Crypto LOB Stream: daily multi-exchange order-book and trade data}},
   year         = {{2026}},
   publisher    = {{Hugging Face}},
-  doi          = {{10.57967/hf/9645}},
+  doi          = {{10.57967/hf/12530}},
   url          = {{https://huggingface.co/datasets/{REPO}}}
 }}
 ```
 
-The DOI was minted at revision `7cf9495` (15 Dec 2026) and opens this page, which keeps
-growing every day. To pin exactly what you used, also give the date range, or the commit
+The DOI was minted on 17 Dec 2026 at revision `414ed79` (all data to 16 Dec 2026) and opens this page,
+which keeps growing every day. An older DOI, 10.57967/hf/9645, belongs to an early Binance-only version
+of this dataset; please cite the new one. To pin exactly what you used, also give the date range, or the commit
 you downloaded (`revision=` in `huggingface_hub` / `datasets`).
 
 Questions and corrections: {CONTACT}, or open a discussion on this page.
