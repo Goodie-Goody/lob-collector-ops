@@ -5,8 +5,8 @@ series.json: status file fresh (<120 s), every series has depth <300 s and
 trades <600 s old. Also: a Parquet file written in the last 10 min, disk
 >10 GB free, and (once a token exists) yesterday on Hugging Face by 02:00.
 
-Email: a PROBLEM email after two failing checks in a row (10 min, so a
-restart does not alert), and a RECOVERED email when it clears. Optional
+Alerts (ntfy): a PROBLEM message after two failing checks in a row (10 min, so a
+restart does not alert), and a RECOVERED message when it clears. Optional
 Healthchecks.io ping if ~/collector/hc_url exists.
 """
 import json
@@ -89,7 +89,7 @@ def run():
 
 
 def alert(ok, summary, problems):
-    """Email on a confirmed change of state."""
+    """Send an alert on a confirmed change of state."""
     try:
         st = json.loads(STATE.read_text())
     except Exception:
