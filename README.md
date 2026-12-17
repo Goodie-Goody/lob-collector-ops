@@ -61,13 +61,24 @@ A series is withheld if its book was never valid, was crossed over 1% of the tim
 
 ## Notifications
 
-Sent through [ntfy](https://ntfy.sh) if `~/collector/ntfy_topic` exists (also forwarded to `mail_to` if that file exists), otherwise through Gmail SMTP.
+Alerts are **phone notifications through [ntfy](https://ntfy.sh)**, not emails.
 
+Subscribe once, on each phone:
 
-- After each daily upload (00:30 UTC): what was uploaded, any series under 99.9% coverage, and current health. Also sent if the upload fails.
-- Health problems: one email after two failing checks in a row (10 min), and one when it recovers.
+1. On the VM, show the topic name: `cat ~/collector/ntfy_topic` (it works like a password: do not share it or paste it anywhere public).
+2. In the ntfy app tap **+**, type that name exactly, leave the server as `ntfy.sh`, and allow notifications for the app.
+3. Test it: `~/collector/venv/bin/python ~/collector/notify.py --test`. "sent" only means ntfy accepted the message; check that it reaches the phone.
 
-Test with `~/collector/venv/bin/python ~/collector/notify.py --test`.
+What is sent:
+
+- **Raw upload** (after 00:30 UTC): what was uploaded, any series under 99.9% coverage, and current health. Also if it fails.
+- **Nightly features** (after 01:15 UTC): how many series were published, any that were withheld, or that the job failed.
+- **Old days** (`old_days.py`): every 10 days done, at the end, or if it stops on an error.
+- **Recorder health**: after two failing checks in a row (10 min), and again when it recovers.
+
+Test builds (`--no-upload`, `--dry-run`, `--check`) send nothing.
+
+Email is optional and not set up: ntfy forwards a copy to the address in `~/collector/mail_to` if that file exists. Gmail is used only if there is no `ntfy_topic` file.
 
 ## Secrets
 

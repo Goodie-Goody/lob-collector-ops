@@ -547,7 +547,7 @@ def report(line):
 
 
 def daily_email(subject):
-    """One email per run: what was uploaded, the coverage, and current health."""
+    """One notification per run: what was uploaded, the coverage, and current health."""
     sys.path.insert(0, str(APP))
     from notify import send
     try:
