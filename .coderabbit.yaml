@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+language: en-GB
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+  path_instructions:
+    - path: "**"
+      instructions: >-
+        These scripts run unattended on one small server and publish to two public datasets. Look hardest for
+        published data being deleted, overwritten or marked as done before it was verified; jobs that could run
+        at the same time as the nightly upload; files left half-written after a crash; and secrets (tokens, the
+        ntfy topic) being printed, logged or committed.
+    - path: "**/*.sh"
+      instructions: >-
+        Must be safe to run twice. Recorder feeds are restarted one group at a time, 20 seconds apart.
+    - path: "tests/**"
+      instructions: >-
+        Check that each test would fail if the thing it tests were broken. Tests never touch the network.

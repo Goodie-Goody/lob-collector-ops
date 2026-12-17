@@ -80,6 +80,15 @@ Test builds (`--no-upload`, `--dry-run`, `--check`) send nothing.
 
 Email is optional and not set up: ntfy forwards a copy to the address in `~/collector/mail_to` if that file exists. Gmail is used only if there is no `ntfy_topic` file.
 
+## Tests
+
+Every pull request runs the real jobs end to end on three made-up days, against a fake Hugging Face: waiting for the raw upload, a damaged upload, a crash, a damaged download. No network, no token.
+
+```bash
+pip install "../crypto_lob_stream_pypi[features]" pyarrow pytest    # a checkout of the package next to this folder
+pytest tests                                                        # about two minutes
+```
+
 ## Secrets
 
 None are stored here. Keep them as files on the VM only:
