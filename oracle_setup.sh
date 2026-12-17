@@ -132,9 +132,17 @@ for unit in $(systemctl list-units --all --plain --no-legend 'lob-collector@*' |
     rm -f "$APP/status-$g.json"
   fi
 done
+# One group at a time, 20 s apart, so the feeds never all go down together.
+# RESTART="bybit_linear kraken" restarts only those; RESTART=none restarts nothing.
+# A group that is not running is always started.
+RESTART=${RESTART:-$COLLECTOR_GROUPS}
 for g in $COLLECTOR_GROUPS; do
   sudo systemctl enable -q "lob-collector@$g.service"
-  sudo systemctl restart "lob-collector@$g.service"
+  if ! systemctl is-active -q "lob-collector@$g.service" || grep -qw -- "$g" <<<"$RESTART"; then
+    echo "   restarting $g"
+    sudo systemctl restart "lob-collector@$g.service"
+    sleep 20
+  fi
 done
 sudo systemctl enable -q --now lob-health.timer
 if [ -f "$APP/hf_token" ]; then
