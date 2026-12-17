@@ -221,7 +221,7 @@ For every order-book series, measured on the exchange's own clock:
 
 | Column | Meaning |
 |---|---|
-| `available_pct`, `outages`, `longest_outage_s` | **real gaps**: the stream broke and came back with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ min |
+| `available_pct`, `outages`, `longest_outage_s` | **real gaps**: the stream broke and came back with a fresh snapshot, a sequence gap or a reconnect, or went silent for 5+ min (from 17 Dec 2026 also breaks of 1 to 2 s; shorter ones are only in `connections`) |
 | `quiet_s` | seconds when the book did not change, so the exchange sent nothing (**not missing**) |
 | `delay_p99_s`, `delay_max_s` | delivery delay, `timestamp_ms` - `exchange_ts`, in seconds: its 99th percentile over the day (estimated from an even sample of up to 2,000 messages per file) and its exact maximum. Late is not lost. |
 

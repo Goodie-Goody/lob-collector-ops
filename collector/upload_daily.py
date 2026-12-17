@@ -107,6 +107,24 @@ OUTAGE_MIN_S = 300      # a silence this long is an outage even without a reconn
 MARKER_AFTER_S = 60     # a reconnect/snapshot/sequence gap this soon after a silence ends marks it as an outage
 
 
+SHORT_BEFORE_S = 6      # a fresh snapshot arrives this soon after the silence it ends
+
+
+def short_outages(ex_secs, snaps, lo, hi):
+    """Silences of 1-2 s caused by a reconnect. Since 0.12.2 the recorder reconnects at
+    once, so a real outage can be this short. On its own, a second without an update is
+    normal on a slow coin, so one counts only if this coin's own fresh snapshot follows
+    it directly, and at most one (the longest, then the nearest) per snapshot."""
+    runs = [(a, n) for a, n in silence_runs(ex_secs, lo, hi, 1)]
+    taken = {}
+    for m in sorted(snaps):
+        near = [(n, a) for a, n in runs if m - SHORT_BEFORE_S <= a + n - 1 <= m]
+        if near and max(near)[0] < 3:          # 3 s and more: counted by classify()
+            n, a = max(near)
+            taken[a] = n
+    return list(taken.values())
+
+
 def classify(ex_secs, markers, lo, hi):
     """Split a depth series' silences (on the exchange's clock) into outages
     (the stream broke: it resumed with a reconnect, a fresh snapshot or a
@@ -121,6 +139,19 @@ def classify(ex_secs, markers, lo, hi):
         resumed_with_marker = i < len(marks) and marks[i] <= end + MARKER_AFTER_S
         (out if (n >= OUTAGE_MIN_S or resumed_with_marker) else quiet).append(n)
     return out, quiet
+
+
+def snapshot_seconds(series, day, lo, hi):
+    """Seconds at which this depth series got a fresh full book."""
+    _, ex, asset = series.split("/", 2)
+    secs = set()
+    for p in files_by_series_raw("snapshots", ex, asset, day):
+        try:
+            ts = pq.read_table(p, columns=["timestamp_ms"])["timestamp_ms"]
+        except Exception:
+            continue
+        secs.update(int(v) // 1000 for v in pc.unique(ts).to_pylist() if lo * 1000 <= v < hi * 1000)
+    return secs
 
 
 def markers_for(series, day, lo, hi):
@@ -263,7 +294,9 @@ def build_day(day, dest_root=None, publish=True):
                "update_seconds_pct": "", "clock": "", "delay_p99_s": "", "delay_max_s": ""}
         if table == "depth":
             use_ex = len(ex_secs) > 0
-            out, quiet = classify(ex_secs if use_ex else secs, markers_for(series, day, lo, hi), lo, hi)
+            heard = ex_secs if use_ex else secs
+            out, quiet = classify(heard, markers_for(series, day, lo, hi), lo, hi)
+            out += short_outages(heard, snapshot_seconds(series, day, lo, hi), lo, hi)
             row.update(available_pct=round(100 * (1 - sum(out) / 86400), 3),
                        outages=len(out), outage_s=sum(out), longest_outage_s=max(out, default=0),
                        quiet_stretches=len(quiet), quiet_s=sum(quiet), longest_quiet_s=max(quiet, default=0),
