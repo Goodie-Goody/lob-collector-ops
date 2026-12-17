@@ -39,6 +39,11 @@ WAIT_HOURS = 8                             # how long to wait for the raw upload
 SCHEMA = json.loads((Path(__file__).resolve().parent / "schema.json").read_text())
 MINUTES = 1440
 MIN_VALID, MAX_CROSSED, MAX_MID_GAP_BPS = 0.01, 0.01, 5.0   # worse than this: the book is wrong, do not publish
+# the same columns every day, whichever exchanges were recorded
+QUALITY_COLS = ["day", "series", "published", "status", "detail", "minutes", "trades_known", "book_valid",
+                "book_crossed", "mid_trade_gap_bps", "outage_s", "spread_bps", "depth_2bps_quote", "depth_2bps_known",
+                "slip_100k_known", "funding_known", "open_interest_quote", "liquidations_known", "contract_size",
+                "not_trades_dropped", "repeated_trades_dropped", "from_previous_day", "seconds", "peak_mb"]
 REPORT = []
 
 
@@ -208,9 +213,8 @@ def build_day(day, only=None):
     if only:
         return [rows[s] for s in only]
     rows = [rows[s] for s in sorted(rows)]
-    cols = list(dict.fromkeys(k for r in rows for k in r))
     with open(qdir / f"{day}.csv", "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, cols)
+        w = csv.DictWriter(fh, QUALITY_COLS)
         w.writeheader()
         # this file is published: our own error messages stay in the log and the notification
         w.writerows({**r, "detail": "build failed"} if r["status"] == "error" else r for r in rows)
