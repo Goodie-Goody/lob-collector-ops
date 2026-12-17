@@ -99,3 +99,7 @@ None are stored here. Keep them as files on the VM only:
 - `~/collector/mail_from`, `mail_pass`: only for the Gmail SMTP fallback
 - `~/collector/hf_token`: a fine-grained Hugging Face token with write access to the dataset only
 - `~/collector/hf_token_features`: a second fine-grained token, for `Goooddy/crypto-lob-stream-features` only. Save it with `~/collector/venv/bin/python ~/ops/tools/set_features_token.py`, which never shows it
+
+## Licence
+
+The code in this repository is MIT (see [LICENSE](LICENSE)). The **data** it publishes is not: both Hugging Face datasets are CC BY-NC-SA 4.0, non-commercial use only.
