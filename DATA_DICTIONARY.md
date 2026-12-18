@@ -153,7 +153,7 @@ The **predicted** funding rate for the next settlement, as the exchange streams 
 | `exchange`, `asset` | string | see conventions | never |
 | `mark_price` | float64 | mark price | always on `okx_swap` (OKX's funding channel has no mark price) |
 | `funding_rate` | float64 | predicted rate for the next settlement, as a fraction (0.0001 = 0.01%) | never |
-| `next_funding_ms` | int64 | time of the next settlement, ms since 1970-01-01 UTC | never |
+| `next_funding_ms` | int64 | time of the coming settlement, the one `funding_rate` is for, ms since 1970-01-01 UTC. On `okx_swap` the recorder used to save the settlement after it; the published files were corrected in December 2026 | `okx_swap` from 18 Dec 2026, if OKX sends no time |
 
 How often: Binance about every second (`markPrice@1s`); Bybit up to once a second from 17 Dec
 2026; OKX when OKX pushes an update (about once a minute).
@@ -261,5 +261,70 @@ stores before the day counts as uploaded.
 
 ---
 
-*Which recorder version wrote which days, known incidents, units on the dataset card and
-licence: see the [dataset card](https://huggingface.co/datasets/Goooddy/crypto-lob-stream).*
+## Rebuilding a book
+
+Start from the last snapshot before your time, which may be in the previous day's file, then apply the `depth` rows
+after it. If a `gaps` row falls in between, the book is unknown from the gap until
+the next snapshot.
+
+* **Binance, Bybit, OKX:** keep rows whose `last_update_id` is higher than the snapshot's.
+* **Coinbase and Kraken:** keep rows whose `timestamp_ms` is at or after the snapshot's. They send no sequence ids.
+* **Kraken:** use `max_depth=25` before 17 Dec 2026 and 100 after it (see `depth`).
+
+## Checking a download
+
+Every day has `v2/manifests/<YYYY-MM-DD>.csv`, listing each file of
+that day with its size, row count and SHA-256, and the same hashes in `<YYYY-MM-DD>.sha256`.
+The hashes are checked against the ones Hugging Face stores before a day counts as uploaded.
+With the command-line tool, from the folder you downloaded into:
+
+```bash
+huggingface-cli download Goooddy/crypto-lob-stream --repo-type dataset --local-dir crypto-lob-stream \
+    --include "v2/*/*/*/2026-12-15.parquet" "v2/manifests/2026-12-15.sha256"
+cd crypto-lob-stream && sha256sum -c v2/manifests/2026-12-15.sha256
+```
+
+Or in Python:
+
+```python
+import hashlib, polars as pl
+from huggingface_hub import HfApi, hf_hub_download
+repo = "Goooddy/crypto-lob-stream"
+rev = HfApi().dataset_info(repo).sha          # one fixed version for the list and the files
+get = lambda path: hf_hub_download(repo, path, repo_type="dataset", revision=rev)
+man = pl.read_csv(get("v2/manifests/2026-12-15.csv"))
+for path, sha in man.select("path", "sha256").iter_rows():
+    with open(get(path), "rb") as fh:
+        assert hashlib.file_digest(fh, "sha256").hexdigest() == sha, path
+```
+
+The checksums show that a copy is intact. To be sure you have exactly the files someone else
+used, download (and cite) a fixed revision: its commit hash pins every file in it.
+
+## Which recorder made which files
+
+Columns were added as the recorder improved, so what a file contains depends on when it
+was recorded:
+
+| Period | Recorded with | Files |
+|---|---|---|
+| Jun to Aug 2026 (v1, top-level folders) | the earlier v1 recorder | Binance spot only; no exchange timestamps |
+| 20 Aug to 30 Oct 2026 | crypto-lob-stream on Google Cloud: 0.9.0 from 21 Aug, 0.9.2 from 30 Aug | exchange timestamps (`exchange_ts`); basic liquidation fields; no connection log. A file-overwrite bug, fixed in 0.9.2 (released 30 Aug), affects 20 to 29 Aug |
+| 31 Oct to 6 Dec 2026 | recorder off | no data |
+| 7 to 11 Dec 2026 | crypto-lob-stream on Google Cloud: 0.9.2, then 0.9.3 from 7 Dec 14:16 UTC | as above |
+| 12 to 15 Dec 2026 | crypto-lob-stream 0.10.0 on Oracle Cloud | adds the `connections` table, full liquidation fields and funding settlements |
+| 15 Dec 2026 to 17 Dec 2026 | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | adds `trades.fill_count` (exact OKX trade counts) |
+| 17 to 18 Dec 2026 | crypto-lob-stream 0.12.0 on Oracle Cloud, 0.12.2 from later the same morning | Bybit linear funding up to once a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25); 0.12.2 reconnects at once after a drop instead of after 5 s |
+| 18 Dec 2026 onwards | crypto-lob-stream 0.12.4 on Oracle Cloud | OKX `next_funding_ms` is saved correctly (earlier files were corrected afterwards) |
+
+Shorter interruptions: 30 August starts at 15:10 UTC and 17 September late in the day. Series added on 12 December
+2026 start that evening. Bybit spot is missing from 17:45 UTC on 12 December to 02:39 on 13 December.
+
+## v1 (top-level `depth/`, `snapshots/` and `trades/`; Binance, June to August 2026)
+
+The original files at the top level (`depth/`, `snapshots/`, `trades/`, monthly) are kept as
+they were. A file-naming bug overwrote part of them: about 93% of June, 88% of July and 52% of
+August survives. On 5 July 2026 recording paused for 43 minutes; treat it as a hard reset.
+Use v2 for new work.
+
+Licence and missing days: see the [dataset card](https://huggingface.co/datasets/Goooddy/crypto-lob-stream).

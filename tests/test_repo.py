@@ -26,10 +26,26 @@ def test_no_secret_is_committed():
     assert [p for p in TEXT if secret.search((OPS / p).read_text(encoding="utf-8", errors="ignore"))] == []
 
 
-def test_raw_card_builds():
-    card = subprocess.run([sys.executable, "tools/update_card.py", "--dry-run"], cwd=OPS, capture_output=True,
-                          text=True, check=True).stdout
-    assert card.lstrip().startswith("---") and "license: cc-by-nc-sa-4.0" in card and "Takedown" in card
+def test_cards_can_be_published():
+    sys.path.insert(0, str(OPS / "tools"))
+    from update_card import PUBLISH
+    for _, _, files in PUBLISH:
+        card = (OPS / files["README.md"]).read_text(encoding="utf-8")
+        assert card.startswith("---\n") and "license: cc-by-nc-sa-4.0" in card and "**Takedown:**" in card
+
+
+def test_every_day_of_trades_and_liquidations_is_in_one_viewer_subset():
+    from datetime import date, timedelta
+    from fnmatch import fnmatch
+    card = (OPS / "dataset/CARD.md").read_text(encoding="utf-8")
+    for table, first in (("trades", date(2026, 12, 15)), ("liquidations", date(2026, 12, 12))):
+        new, old = (re.search(rf"config_name: {name}\n    data_files:\n((?:      - .*\n)+)", card).group(1)
+                    for name in (table, f"{table}_before_{first:%Y_%m_%d}"))
+        for k in range(1000):
+            day = date(2026, 8, 20) + timedelta(days=k)
+            hit = [any(fnmatch(f"v2/{table}/x/{day}.parquet", p.replace("**", "*")) for p in re.findall(r'"(.*)"', s))
+                   for s in (new, old)]
+            assert hit == [day >= first, day < first], (table, day)
 
 
 def test_features_card_names_every_column():
