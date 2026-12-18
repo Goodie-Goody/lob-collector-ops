@@ -66,7 +66,7 @@ journalctl -u lob-features-old -f
 
 ## Dataset cards
 
-Edit `dataset/CARD.md`, `DATA_DICTIONARY.md` or `features/CARD.md`, then publish all three:
+Edit `dataset/CARD.md`, `DATA_DICTIONARY.md` or `features/CARD.md`, then publish all three. It needs both Hugging Face tokens (see [Secrets](#secrets)):
 
 ```bash
 ~/collector/venv/bin/python ~/ops/tools/update_card.py

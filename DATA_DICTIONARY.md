@@ -153,7 +153,7 @@ The **predicted** funding rate for the next settlement, as the exchange streams 
 | `exchange`, `asset` | string | see conventions | never |
 | `mark_price` | float64 | mark price | always on `okx_swap` (OKX's funding channel has no mark price) |
 | `funding_rate` | float64 | predicted rate for the next settlement, as a fraction (0.0001 = 0.01%) | never |
-| `next_funding_ms` | int64 | time of the coming settlement, the one `funding_rate` is for, ms since 1970-01-01 UTC. On `okx_swap` the recorder used to save the settlement after it; the published files were corrected in December 2026 | never |
+| `next_funding_ms` | int64 | time of the coming settlement, the one `funding_rate` is for, ms since 1970-01-01 UTC. On `okx_swap` the recorder used to save the settlement after it; the published files were corrected in December 2026 | `okx_swap` from 18 Dec 2026, if OKX sends no time |
 
 How often: Binance about every second (`markPrice@1s`); Bybit up to once a second from 17 Dec
 2026; OKX when OKX pushes an update (about once a minute).
@@ -264,7 +264,8 @@ stores before the day counts as uploaded.
 ## Rebuilding a book
 
 Start from the last snapshot before your time, which may be in the previous day's file, then apply the `depth` rows
-after it. If a `gaps` row falls in between, start from the first snapshot after the gap.
+after it. If a `gaps` row falls in between, the book is unknown from the gap until
+the next snapshot.
 
 * **Binance, Bybit, OKX:** keep rows whose `last_update_id` is higher than the snapshot's.
 * **Coinbase and Kraken:** keep rows whose `timestamp_ms` is at or after the snapshot's. They send no sequence ids.
@@ -287,10 +288,13 @@ Or in Python:
 
 ```python
 import hashlib, polars as pl
-from huggingface_hub import hf_hub_download
-man = pl.read_csv("hf://datasets/Goooddy/crypto-lob-stream/v2/manifests/2026-12-15.csv")
+from huggingface_hub import HfApi, hf_hub_download
+repo = "Goooddy/crypto-lob-stream"
+rev = HfApi().dataset_info(repo).sha          # one fixed version for the list and the files
+get = lambda path: hf_hub_download(repo, path, repo_type="dataset", revision=rev)
+man = pl.read_csv(get("v2/manifests/2026-12-15.csv"))
 for path, sha in man.select("path", "sha256").iter_rows():
-    with open(hf_hub_download("Goooddy/crypto-lob-stream", path, repo_type="dataset"), "rb") as fh:
+    with open(get(path), "rb") as fh:
         assert hashlib.file_digest(fh, "sha256").hexdigest() == sha, path
 ```
 

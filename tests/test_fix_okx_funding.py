@@ -1,13 +1,16 @@
 """The one tool that changes data that is already published."""
 import hashlib
+import shutil
 import sys
+import types
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from conftest import OPS
 
 sys.path.insert(0, str(OPS / "tools"))
-from fix_okx_funding import H8, corrected, new_manifest  # noqa: E402
+from fix_okx_funding import H8, corrected, main, new_manifest, wrong_lists  # noqa: E402
 
 S = 62240 * H8          # a settlement: 20 Oct 2026 16:00 UTC
 
@@ -56,3 +59,65 @@ def test_checksum_list_changes_only_the_corrected_file():
     assert sums == f"aa  v2/a.parquet\n{sha}  v2/b.parquet\n"
     with pytest.raises(ValueError):
         new_manifest(old, {"v2/c.parquet": (1, 1, "cc")})
+
+
+def test_a_file_must_match_both_lists():
+    p = "v2/funding/okx_swap/X/2026-10-20.parquet"
+    good = (f"path,bytes,rows,sha256\r\n{p},1,1,aa\r\n", f"aa  {p}\n")
+    assert wrong_lists({p: "aa"}, {"2026-10-20": good}) == []
+    assert wrong_lists({p: "bb"}, {"2026-10-20": good}) == [p]
+    assert wrong_lists({p: "aa"}, {"2026-10-20": (good[0], "")}) == [p]
+
+
+def test_the_whole_run_then_again(tmp_path, monkeypatch, capsys):
+    """Dry run, publish, a failed check, and a second run that checks again."""
+    hub, name = tmp_path / "hub", "v2/funding/okx_swap/BTC-USDT-SWAP/2026-10-20.parquet"
+    (hub / name).parent.mkdir(parents=True)
+    (hub / "v2/manifests").mkdir()
+    pq.write_table(table((S - 900, S + H8)), hub / name)
+    sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()  # noqa: E731
+    lists = [hub / f"v2/manifests/2026-10-20.{e}" for e in ("csv", "sha256")]
+    lists[0].write_text(f"path,bytes,rows,sha256\n{name},1,1,{sha(hub / name)}\n")
+    lists[1].write_text(f"{sha(hub / name)}  {name}\n")
+    version = ["v1"]
+
+    class Api:
+        def __init__(self, token):
+            pass
+
+        def dataset_info(self, repo):
+            return types.SimpleNamespace(sha=version[0])
+
+        def list_repo_tree(self, repo, folder, recursive, revision, repo_type):
+            return [types.SimpleNamespace(path=p.relative_to(hub).as_posix(), lfs=types.SimpleNamespace(sha256=sha(p)))
+                    for p in (hub / folder).rglob("*.parquet")]
+
+        def upload_folder(self, folder_path, allow_patterns, parent_commit, **_):
+            assert parent_commit == version[0]
+            for p in allow_patterns:
+                shutil.copy(f"{folder_path}/{p}", hub / p)
+            version[0] = "v2"
+
+    def download(repo, path, repo_type, revision, local_dir, token):
+        dest = local_dir / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        return shutil.copy(hub / path, dest)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=Api, hf_hub_download=download))
+    monkeypatch.setitem(sys.modules, "upload_daily", types.SimpleNamespace(
+        token=lambda: "x", _sha256=sha))
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["fix", *args])
+        main()
+        return capsys.readouterr().out
+
+    assert "1 to correct" in run() and version == ["v1"]
+    assert "Checked: all 1 files" in run("--publish")
+    assert times(pq.read_table(hub / name)) == [S]
+    good = lists[1].read_text()
+    lists[1].write_text("")
+    with pytest.raises(SystemExit):
+        run("--publish")
+    lists[1].write_text(good)
+    assert "right already" in run()

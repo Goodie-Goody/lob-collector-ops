@@ -3,6 +3,7 @@
 
   ~/collector/venv/bin/python ~/ops/tools/update_card.py
 """
+import argparse
 from pathlib import Path
 
 OPS = Path(__file__).resolve().parent.parent
@@ -17,9 +18,11 @@ PUBLISH = [
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()      # no options: anything else is an error
+    keys = [(KEYS / key).read_text().strip() for _, key, _ in PUBLISH]      # both, before anything is published
     from huggingface_hub import CommitOperationAdd, HfApi
-    for repo, key, files in PUBLISH:
-        HfApi(token=(KEYS / key).read_text().strip()).create_commit(
+    for (repo, _, files), key in zip(PUBLISH, keys):
+        HfApi(token=key).create_commit(
             repo, repo_type="dataset", commit_message="Update the dataset card",
             operations=[CommitOperationAdd(name, (OPS / path).read_bytes()) for name, path in files.items()])
         print(f"{repo}: {', '.join(files)} published")
