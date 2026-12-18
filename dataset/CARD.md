@@ -58,14 +58,12 @@ and liquidations for three perpetual-futures markets. A new day is added every n
 **Prefer ready-made numbers?** [Crypto LOB Features](https://huggingface.co/datasets/Goooddy/crypto-lob-stream-features)
 has one row per minute: depth, spread, order flow, trading cost and volatility, built from this data.
 
-| | |
-|---|---|
-| Series | 41: BTC, ETH and SOL on every market; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some |
-| Detail | every order-book change and every trade, in milliseconds; about one billion book rows a day |
-| Period | 20 Aug 2026 to today, with [some missing days](#missing-days) |
-| Format | Parquet, one file per series per day (UTC) |
-| Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
-| Recorded with | [crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi), open source |
+* **Series:** 41. BTC, ETH and SOL on every market; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some
+* **Detail:** every order-book change and every trade, in milliseconds; about one billion book rows a day
+* **Period:** 20 Aug 2026 to today, with [some missing days](#missing-days)
+* **Format:** Parquet, one file per series per day (UTC)
+* **Licence:** CC BY-NC-SA 4.0, free for non-commercial research and education
+* **Recorded with:** [crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi), open source
 
 ## Quick start
 
@@ -101,14 +99,13 @@ Coinbase and Kraken need one small change, described in the [data dictionary](ht
 Files are `v2/<table>/<exchange>/<asset>/<YYYY-MM-DD>.parquet`. **Use only `v2/`**: the folders beside it are an older,
 partly damaged recording.
 
-| Table | One row is |
-|---|---|
-| `trades` | a trade |
-| `depth` | a price level that changed, with its new total size (0 = removed) |
-| `snapshots` | a price level of a full order book |
-| `gaps`, `connections` | a break in the message sequence; a connect or disconnect |
-| `funding`, `funding_settlements`, `open_interest`, `liquidations` | futures only |
-| `coverage` | the quality report: one row per series and day |
+* `trades`: a trade
+* `depth`: a price level that changed, with its new total size (0 = removed)
+* `snapshots`: a price level of a full order book
+* `gaps`: a break in the message sequence
+* `connections`: a connect or disconnect
+* `funding`, `funding_settlements`, `open_interest`, `liquidations`: futures only
+* `coverage`: the quality report, one row per series and day
 
 Every column is explained in the **[data dictionary](https://huggingface.co/datasets/Goooddy/crypto-lob-stream/blob/main/DATA_DICTIONARY.md)**. Three things are easy to get wrong:
 
@@ -118,17 +115,16 @@ Every column is explained in the **[data dictionary](https://huggingface.co/data
 
 ## Missing days
 
-| | |
-|---|---|
-| 20 to 29 Aug 2026 | mostly empty |
-| 15 and 16 Sep 2026 | no data |
-| 31 Oct to 6 Dec 2026 | no data |
-| 9 to 11 Dec 2026 | BTC, ETH and SOL spot on Binance, Bybit and OKX only |
-| Before 17 Dec 2026 | hardly any Bybit funding rates |
+* **20 to 29 Aug 2026:** mostly empty
+* **15 and 16 Sep 2026:** no data
+* **31 Oct to 6 Dec 2026:** no data
+* **9 to 11 Dec 2026:** only BTC, ETH and SOL spot on Binance, Bybit and OKX
+* **Before 17 Dec 2026:** hardly any Bybit funding rates
 
 ## Quality
 
-On a typical day every book is available more than 99.9% of the time, and `coverage` shows every outage. Nothing is filled in.
+On a normal day each book is available about 99.9% of the time, a little less on days when the recorder is updated.
+`coverage` shows every outage. Nothing is filled in.
 
 BTC, ETH and SOL spot on Binance, Bybit and OKX were compared with a second, independent recording for six days in
 December 2026: the rebuilt depth had a rank correlation of at least 0.999

@@ -26,14 +26,12 @@ They are computed from [Crypto LOB Stream](https://huggingface.co/datasets/Goood
 [crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi), so every number can be
 rebuilt and checked.
 
-| | |
-|---|---|
-| Spot | Binance, Bybit, OKX, Coinbase, Kraken: 142 columns |
-| Perpetuals | Binance USDT-M, Bybit linear, OKX swap: the same 142 plus 24 for funding, open interest and liquidations |
-| Coins | BTC, ETH, SOL on every feed; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some |
-| Period | from 16 Dec 2026, updated nightly; earlier days (30 Aug to 30 Oct and 7 to 15 Dec 2026) are being added, newest first |
-| Format | Parquet, one file per series per UTC day, always 1,440 rows |
-| Licence | CC BY-NC-SA 4.0: free for non-commercial research and education |
+* **Spot:** Binance, Bybit, OKX, Coinbase and Kraken, 142 columns
+* **Perpetuals:** Binance USDT-M, Bybit linear and OKX swap, the same 142 plus 24 for funding, open interest and liquidations
+* **Coins:** BTC, ETH and SOL on every feed; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some
+* **Period:** 30 Aug 2026 to today, a new day every night, with [some missing days](#know-before-you-use-it)
+* **Format:** Parquet, one file per series per UTC day, always 1,440 rows
+* **Licence:** CC BY-NC-SA 4.0, free for non-commercial research and education
 
 ## Quick start
 
@@ -74,50 +72,42 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 **Order book**
 
-| Columns | Meaning |
-|---|---|
-| `book_depth_{1,2,5,10,25}bps_{mean,min,last}` | value of all orders within that distance of the mid, both sides, sampled every second |
-| `{bid,ask}_depth_{2,5,10}bps_{mean,min}` | the same for each side |
-| `book_spread_bps_{mean,max,last}` | bid-ask spread |
-| `book_imbalance_2bps_{mean,last}`, `imb_l{1,5,10}_{mean,last}` | (bid - ask) / (bid + ask) within 2 bps, and over the best 1, 5 and 10 price levels |
-| `microprice_dev_bps_{mean,last}` | size-weighted best price against the mid |
-| `ofi_book_l{1,5,10}_quote`, `ofi_book_l{1,5,10}_{w}s` | **order-book** order-flow imbalance ([Cont, Kukanov & Stoikov](https://doi.org/10.1093/jjfinec/nbt003)) over the best 1, 5, 10 levels: for the minute, and per window divided by the average size of those levels |
-| `{bid,ask}_{added,removed}_quote` | size added to and removed from the best 10 levels. Removed = cancelled **or** traded |
-| `slip_{buy,sell}_{10,100,500}k_bps_{mean,max}` | cost against the mid of a market order worth 10k, 100k or 500k |
-| `mid_open`, `mid_high`, `mid_low`, `mid_last`, `mid_ret_{w}s` | mid price, and its log change |
-| `jump_share_{300,900}s` | share of price variance that came in jumps |
+* `book_depth_{k}bps_{mean,min,last}`: value of all orders within `k` bps of the mid (1, 2, 5, 10 or 25), both sides, sampled every second
+* `{bid,ask}_depth_{2,5,10}bps_{mean,min}`: the same for each side
+* `book_spread_bps_{mean,max,last}`: bid-ask spread
+* `book_imbalance_2bps_{mean,last}`, `imb_l{1,5,10}_{mean,last}`: (bid - ask) / (bid + ask) within 2 bps, and over the best 1, 5 and 10 price levels
+* `microprice_dev_bps_{mean,last}`: size-weighted best price against the mid
+* `ofi_book_l{1,5,10}_quote`, `ofi_book_l{1,5,10}_{w}s`: **order-book** order-flow imbalance ([Cont, Kukanov & Stoikov](https://doi.org/10.1093/jjfinec/nbt003)) over the best 1, 5, 10 levels: for the minute, and per window divided by the average size of those levels
+* `{bid,ask}_{added,removed}_quote`: size added to and removed from the best 10 levels. Removed = cancelled **or** traded
+* `slip_{buy,sell}_{n}k_bps_{mean,max}`: cost against the mid of a market order worth `n` thousand (10, 100 or 500)
+* `mid_open`, `mid_high`, `mid_low`, `mid_last`, `mid_ret_{w}s`: mid price, and its log change
+* `jump_share_{300,900}s`: share of price variance that came in jumps
 
 **Trades**
 
-| Columns | Meaning |
-|---|---|
-| `volume`, `quote_volume`, `v_buy`, `v_sell`, `n_buy`, `n_sell`, `sv_bar` | size and number of trades; buy = the buyer was the aggressor; `sv_bar` = buys - sells |
-| `close`, `ret_bar`, `VWAP_{w}s`, `VWAP_dev_{w}s` | last trade price, its log return, volume-weighted price and the distance from it |
-| `OFI_{w}s`, `TCI_{w}s` | imbalance of **trades**, by size and by count |
-| `intensity_{w}s`, `trade_gap_cv_{w}s` | trades per second; burstiness (about 1 when trades arrive at random) |
-| `RV_{w}s` | realised volatility from trade-to-trade returns |
-| `ILLIQ_{w}s`, `Kyle_lambda_{300,900}s` | price movement per unit of volume; slope of returns on signed volume |
-| `size_HHI_{w}s` | concentration of trade sizes (1 = one trade made all the volume) |
-| `eff_spread_bps`, `eff_spread_bps_{w}s` | twice the distance of trades from the mid just before them. With books sent every 100 ms, this is mostly the price moving between updates, not a cost |
-| `sum_sq_qty`, `sum_sq_r`, `sum_abs_r` | per-minute sums the windows are built from |
+* `volume`, `quote_volume`, `v_buy`, `v_sell`, `n_buy`, `n_sell`, `sv_bar`: size and number of trades; buy = the buyer was the aggressor; `sv_bar` = buys - sells
+* `close`, `ret_bar`, `VWAP_{w}s`, `VWAP_dev_{w}s`: last trade price, its log return, volume-weighted price and the distance from it
+* `OFI_{w}s`, `TCI_{w}s`: imbalance of **trades**, by size and by count
+* `intensity_{w}s`, `trade_gap_cv_{w}s`: trades per second; burstiness (about 1 when trades arrive at random)
+* `RV_{w}s`: realised volatility from trade-to-trade returns
+* `ILLIQ_{w}s`, `Kyle_lambda_{300,900}s`: price movement per unit of volume; slope of returns on signed volume
+* `size_HHI_{w}s`: concentration of trade sizes (1 = one trade made all the volume)
+* `eff_spread_bps`, `eff_spread_bps_{w}s`: twice the distance of trades from the mid just before them. With books sent every 100 ms, this is mostly the price moving between updates, not a cost
+* `sum_sq_qty`, `sum_sq_r`, `sum_abs_r`: per-minute sums the windows are built from
 
 **Perpetuals only**
 
-| Columns | Meaning |
-|---|---|
-| `funding_rate`, `mark_price`, `mark_dev_bps` | latest predicted funding rate and mark price (OKX sends none), and the mark against the last trade |
-| `oi_base`, `oi_quote`, `oi_chg_{w}s` | open interest, and its log change |
-| `liq_{long,short}_{quote,n}`, `liq_{long,short}_quote_{w}s`, `liq_share_{w}s` | value and number of long and short **positions** liquidated; liquidated value as a share of traded value. Binance reports at most one a second |
+* `funding_rate`, `mark_price`, `mark_dev_bps`: latest predicted funding rate and mark price (OKX sends none), and the mark against the last trade
+* `oi_base`, `oi_quote`, `oi_chg_{w}s`: open interest, and its log change
+* `liq_{long,short}_{quote,n}`, `liq_{long,short}_quote_{w}s`, `liq_share_{w}s`: value and number of long and short **positions** liquidated; liquidated value as a share of traded value. Binance reports at most one a second
 
 **Quality**
 
-| Columns | Meaning |
-|---|---|
-| `qc_book_valid_frac`, `qc_book_outage_s` | share of the minute with a complete, in-sequence book; seconds lost to a recording outage. |
-| `qc_trades_present`, `qc_trades_warm` | trades were recorded; the longest window is full |
-| `qc_book_depth_{k}bps_coverage`, `qc_slip_{n}k_coverage` | share of the minute in which the recorded book reached far enough |
-| `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min` | further checks on the rebuilt book |
-| `qc_funding_age_s`, `qc_oi_age_s`, `qc_liq_known` | age of the futures values used; the liquidation feed was alive, so zero means none |
+* `qc_book_valid_frac`, `qc_book_outage_s`: share of the minute with a complete, in-sequence book; seconds lost to a recording outage
+* `qc_trades_present`, `qc_trades_warm`: trades were recorded; the longest window is full
+* `qc_book_depth_{k}bps_coverage`, `qc_slip_{n}k_coverage`: share of the minute in which the recorded book reached far enough
+* `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min`: further checks on the rebuilt book
+* `qc_funding_age_s`, `qc_oi_age_s`, `qc_liq_known`: age of the futures values used; the liquidation feed was alive, so zero means none
 
 `quality/<YYYY-MM-DD>.csv` (and the same as `.parquet`) sums up each series and day. A series is left out of a day if its book was
 never valid, was crossed more than 1% of the time, or sat too far from the trades; the report says so.
