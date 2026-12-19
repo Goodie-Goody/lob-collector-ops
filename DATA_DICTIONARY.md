@@ -109,7 +109,21 @@ Source: Binance and Binance futures, REST, 1,000 levels per side; all others, th
 websocket snapshot at the depths above.
 
 **A book needs the latest snapshot before your time, which may be in an earlier day's file**
-(a snapshot is only taken on connect or after a gap).
+(a snapshot is only taken on connect or after a gap). Since December 2026 each day also has
+hourly `checkpoints`.
+
+## `checkpoints`
+
+The same columns as `snapshots`: every full book once an hour, one second past the hour, so a day can be
+used without the day before. First files in December 2026. They come from a separate request, not from the
+recorded connection, so replay them by time, not by id:
+
+1. Take the rows of one `timestamp_ms`.
+2. Apply the `depth` rows received from 5 seconds before it onwards, in order.
+3. Use the book from one second after it.
+
+`quantity` is a total, not a change, so applying an update the checkpoint already contains does no harm.
+They are also an independent book to compare a rebuilt one with.
 
 ## `gaps`
 
@@ -243,6 +257,7 @@ One row per series per day (`summary` adds a `day` column and keeps `depth` seri
 | `update_seconds_pct` | share of the day's seconds with at least one book update |
 | `clock` | `exchange` if measured on `exchange_ts`, `receive` if on `timestamp_ms` |
 | `delay_p99_s`, `delay_max_s` | `timestamp_ms - exchange_ts` in seconds: 99th percentile (from an even sample of up to 2,000 messages per file) and exact maximum. Late is not lost. |
+| `delay_min_s` | the exact minimum. Below 0 means a message was received before the exchange says it sent it, so one of the two clocks is off. In files since December 2026. |
 
 The order-book columns are empty for other tables.
 

@@ -101,7 +101,8 @@ partly damaged recording.
 
 * `trades`: a trade
 * `depth`: a price level that changed, with its new total size (0 = removed)
-* `snapshots`: a price level of a full order book
+* `snapshots`: a price level of a full order book, taken when the recorder connects
+* `checkpoints`: the same, once an hour (since December 2026)
 * `gaps`: a break in the message sequence
 * `connections`: a connect or disconnect
 * `funding`, `funding_settlements`, `open_interest`, `liquidations`: futures only
