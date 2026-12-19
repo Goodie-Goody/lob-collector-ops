@@ -114,13 +114,14 @@ hourly `checkpoints`.
 
 ## `checkpoints`
 
-The same columns as `snapshots`: every full book once an hour, one second past the hour, so a day can be
-used without the day before. First files in December 2026. They come from a separate request, not from the
+The same columns as `snapshots`: every full book once an hour, asked for 10 seconds past the hour, so a day
+can be used without the day before. First files in December 2026. They come from a separate request, not from the
 recorded connection, so replay them by time, not by id:
 
 1. Take the rows of one `timestamp_ms`.
-2. Apply the `depth` rows received from 5 seconds before it onwards, in order.
-3. Use the book from one second after it.
+2. Apply the `depth` rows received from the start of that hour onwards, in order.
+3. Use the book once the replay reaches rows whose `exchange_ts` is later than the checkpoint's `timestamp_ms`,
+   normally within a second. If you keep only the best levels, start cutting only then.
 
 `quantity` is a total, not a change, so applying an update the checkpoint already contains does no harm.
 They are also an independent book to compare a rebuilt one with.
