@@ -115,28 +115,28 @@ hourly `checkpoints`.
 ## `checkpoints`
 
 The same columns as `snapshots`: every full book once an hour, asked for 10 seconds past the hour. First files in
-December 2026. With the first one of a day you can use that day without the day before, from about 20 seconds past
-midnight. For the seconds before that, start from the latest earlier snapshot. If a checkpoint is missing (the exchange
-was down), do the same, or wait for the next one.
+December 2026. On Binance, Binance Futures and Coinbase, the first one of a day lets you
+use that day without the day before, from about 20 seconds past midnight. For the seconds before that, start from the
+latest earlier snapshot. If a checkpoint is missing (the exchange was down), do the same, or wait for the next one.
+
+**On Kraken, Bybit and OKX, start from a snapshot, and use checkpoints to check your book.** They record a fixed
+number of levels, and one that drops out is not always announced. Started from a checkpoint, an order that no longer
+exists can stay in the book, and even become its best price later.
 
 They come from a separate request, not from the recorded connection. To rebuild a book from one:
 
 1. Take the rows of one `timestamp_ms`.
 2. **Binance and Binance Futures:** apply the `depth` rows with a `last_update_id` above the checkpoint's, as with a
    snapshot. That is all.
-3. **Other exchanges:** apply the `depth` rows received (`timestamp_ms`) from the start of that hour onwards, in order.
-   Use the book from 10 seconds after the checkpoint's `timestamp_ms`. If you keep only the best levels, start
-   cutting only then.
+3. **Coinbase:** apply the `depth` rows received (`timestamp_ms`) from the start of that hour onwards, in order.
+   Use the book from 10 seconds after the checkpoint's `timestamp_ms`.
 
 `quantity` is a total, not a change, so applying an update the checkpoint already contains does no harm.
 
 **Limits:**
 - **Stop at a row in `gaps` or a reconnect in `connections`**, as always: the book is unknown until the next snapshot
   or checkpoint. On Binance a higher `last_update_id` does not mean nothing was missed.
-- **Kraken, Bybit and OKX record a fixed number of levels**, and a level that drops out of them is not always
-  announced. The outer levels of a book started from a checkpoint can therefore be wrong. The best levels are fine;
-  if you need every level, start from a snapshot and trim after each update.
-- On every exchange but Binance, a connection running more than 10 seconds behind can leave some levels wrong.
+- On Coinbase, a connection running more than 10 seconds behind can leave some levels wrong.
 
 They are also an independent book to compare a rebuilt one with.
 
