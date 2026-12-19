@@ -101,6 +101,7 @@ if __name__ == "__main__":
         # every group has at least one busy coin: 20 s without any message is a fault,
         # even if the exchange still answers pings
         max_silence=20,
+        checkpoint_interval=3600,        # every full book, once an hour
         on_depth=_touch("depth"),
         on_trade=_touch("trade"),
         log_dir=str(APP / "logs" / GROUP),

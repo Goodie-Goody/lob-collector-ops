@@ -35,17 +35,22 @@ def test_a_quiet_coin_is_not_blamed():
 
 def test_a_whole_day_is_measured_from_the_recorder_files(tmp_path, monkeypatch):
     day, t0 = date(2026, 12, 18), int(datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp())
-    silent = {30_000, 30_001, 50_000, *range(60_000, 60_005)}
+    silent = {30_000, 30_001, 50_000, *range(60_000, 60_005), *range(70_000, 70_003)}
 
-    def save(table, name, ts):
+    def save(table, name, ts, early=None):
         p = tmp_path / "data" / table / "bybit" / "BTCUSDT" / f"{name}.parquet"
         p.parent.mkdir(parents=True)
-        pl.DataFrame({"timestamp_ms": ts, "exchange_ts": [x - 100 for x in ts]}).write_parquet(p)
-    save("depth", "2026-12-19-000010", [(t0 + i) * 1000 + 300 for i in range(86400) if i not in silent])
+        pl.DataFrame({"timestamp_ms": ts, "exchange_ts": [x + 250 if x == early else x - 100 for x in ts]}).write_parquet(p)
+    save("depth", "2026-12-19-000010", [(t0 + i) * 1000 + 300 for i in range(86400) if i not in silent],
+         early=(t0 + 10) * 1000 + 300)
     save("snapshots", "2026-12-18-235900", [(t0 + i) * 1000 for i in (30_002, 50_001, 60_005)])
+    save("checkpoints", "2026-12-18-235900", [(t0 + 70_003) * 1000])      # ends a quiet spell by chance: no outage
     monkeypatch.setattr(u, "DATA", tmp_path / "data")
-    row = next(r for r in u.build_day(day, tmp_path / "out")[1] if r["table"] == "depth")
+    rows = u.build_day(day, tmp_path / "out")[1]
+    row = next(r for r in rows if r["table"] == "depth")
     assert (row["outages"], row["outage_s"], row["longest_outage_s"]) == (3, 8, 5)
+    assert (row["quiet_s"], row["delay_min_s"], row["delay_max_s"]) == (3, -0.25, 0.1)
+    assert {r["table"] for r in rows} == {"depth", "snapshots", "checkpoints"}
 
 
 def test_the_running_summary_is_written_twice_with_the_same_content(tmp_path, monkeypatch):

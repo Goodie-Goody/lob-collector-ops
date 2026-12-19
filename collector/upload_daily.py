@@ -256,7 +256,7 @@ def _stream_series(paths, dest, lo, hi):
                 if len(ex_ok):
                     ex_secs.update(pc.unique(pc.divide(ex_ok, 1000)).to_pylist())
                     d = pc.subtract(col.filter(ok), ex_ok)
-                    delays.append(pc.max(d).as_py())   # exact worst delay always kept
+                    delays += pc.min_max(d).as_py().values()   # the exact extremes are always kept
                     if len(d) > 2000:
                         d = d.take(pa.array(range(0, len(d), len(d) // 2000)))
                     delays.extend(d.to_pylist())
@@ -291,7 +291,8 @@ def build_day(day, dest_root=None, publish=True):
                "first_utc": fmt(tmin), "last_utc": fmt(tmax),
                "available_pct": "", "outages": "", "outage_s": "", "longest_outage_s": "",
                "quiet_stretches": "", "quiet_s": "", "longest_quiet_s": "",
-               "update_seconds_pct": "", "clock": "", "delay_p99_s": "", "delay_max_s": ""}
+               "update_seconds_pct": "", "clock": "", "delay_p99_s": "", "delay_max_s": "",
+               "delay_min_s": ""}
         if table == "depth":
             use_ex = len(ex_secs) > 0
             heard = ex_secs if use_ex else secs
@@ -305,7 +306,7 @@ def build_day(day, dest_root=None, publish=True):
             if delays:
                 dl = sorted(delays)
                 row.update(delay_p99_s=round(dl[int(0.99 * (len(dl) - 1))] / 1000, 3),
-                           delay_max_s=round(dl[-1] / 1000, 3))
+                           delay_max_s=round(dl[-1] / 1000, 3), delay_min_s=round(dl[0] / 1000, 3))
         cov.append(row)
     if cov:
         cdir = dest_root / "coverage"
@@ -686,6 +687,11 @@ def run_main():
             w = max(delayed, key=lambda r: r["delay_max_s"])
             report(f"   late delivery (nothing lost): {len(delayed)} series had messages >= 5 s late, "
                    f"worst {w['delay_max_s']} s on {w['series']}")
+        early = [r for r in depth if r["delay_min_s"] not in ("", None) and r["delay_min_s"] < 0]
+        if early:
+            w = min(early, key=lambda r: r["delay_min_s"])
+            report(f"   CLOCK: {len(early)} series had messages received before the exchange says it sent them, "
+                   f"worst {w['delay_min_s']} s on {w['series']}")
 
     if not args.dry_run:
         cleanup(st)
