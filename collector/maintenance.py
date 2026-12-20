@@ -5,6 +5,7 @@ minutes) and maintenance.json, filled in by hand for the others (times in UTC).
 What was announced is kept in maintenance_state.json, because the raw files are
 deleted after a few days and a notice can be a week old when the work starts.
 """
+import fcntl
 import json
 import time
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent
 GRACE_S = 30 * 60               # after the announced end, before alerts come back
 LONGEST_S = 12 * 3600           # a notice never keeps alerts quiet for longer than this
+KEEP_S = 30 * 86400            # so a report that is days late can still name it
 NO_END_S = 2 * 3600             # assumed length when no end is given
 # Work that does not stop prices: no reason to expect silence.
 HARMLESS = {"block trading", "trading bot", "spread trading", "copy trading", "trading (some accounts)", "spot_rest"}
@@ -23,30 +25,31 @@ def _ms(text):
 
 
 def _recorded():
-    """{exchange|notice: latest row}, kept up to date from the last day's files."""
+    """The latest row of every notice of the last 30 days, kept up to date from the recorder's files.
+    The health check and the nightly upload both call this, so one waits for the other."""
     import pyarrow.parquet as pq
     path, now = APP / "maintenance_state.json", time.time()
-    try:
-        known = json.loads(path.read_text())
-    except Exception:
-        known = {}
-    before = dict(known)
-    for p in sorted((APP / "data" / "maintenance").rglob("*.parquet")):
+    with open(APP / "maintenance_state.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            if now - p.stat().st_mtime > 86400:
+            known = json.loads(path.read_text())
+        except Exception:
+            known = {}
+        before = dict(known)
+        for p in sorted((APP / "data" / "maintenance").rglob("*.parquet")):
+            try:
+                rows = pq.read_table(p).to_pylist()
+            except Exception:       # unreadable: the others still count
                 continue
-            rows = pq.read_table(p).to_pylist()
-        except Exception:       # still being written: the next check reads it
-            continue
-        for r in rows:
-            k = f"{r['exchange']}|{r['notice_id']}"
-            if r["timestamp_ms"] >= known.get(k, r)["timestamp_ms"]:
-                known[k] = r
-    known = {k: r for k, r in known.items() if (r["end_ms"] or r["start_ms"]) / 1000 > now - 3 * 86400}
-    if known != before:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(known))
-        tmp.replace(path)
+            for r in rows:
+                k = f"{r['exchange']}|{r['notice_id']}"
+                if r["timestamp_ms"] >= known.get(k, r)["timestamp_ms"]:
+                    known[k] = r
+        known = {k: r for k, r in known.items() if (r["end_ms"] or r["start_ms"]) / 1000 > now - KEEP_S}
+        if known != before:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(known))
+            tmp.replace(path)
     return list(known.values())
 
 

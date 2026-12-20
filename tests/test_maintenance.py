@@ -25,7 +25,7 @@ def app(tmp_path, monkeypatch):
     m, h = importlib.import_module("maintenance"), importlib.import_module("check_health")
     monkeypatch.setattr(m, "APP", tmp_path)
     monkeypatch.setattr(h, "APP", tmp_path)
-    monkeypatch.setattr(h, "STATE", tmp_path / "health_state.json")
+    monkeypatch.setattr(h, "STATE", tmp_path / "alerts.json")
     monkeypatch.setattr(h.shutil, "disk_usage", lambda p: types.SimpleNamespace(free=50e9))
     (tmp_path / "maintenance.json").write_text((OPS / "collector/maintenance.json").read_text())
     (tmp_path / "series.json").write_text(json.dumps({"groups": {
@@ -38,8 +38,8 @@ def check(app, monkeypatch, now, **silent):
     monkeypatch.setattr(app.h.time, "time", lambda: now)
     seen = {f"{ex}:BTCUSD": dict.fromkeys(("depth", "trade"), now - silent.get(ex, 1)) for ex in ("coinbase", "kraken")}
     (app.dir / "status-a.json").write_text(json.dumps({"started": now - 500, "written": now, "last_seen": seen}))
-    ok, summary, problems = app.h.run()
-    app.h.alert(ok, summary, problems)
+    ok, summary, problems, quiet = app.h.check()
+    app.h.alert(ok, summary, problems, quiet)
     return ok, summary
 
 
@@ -72,18 +72,67 @@ def test_another_exchange_still_alerts_and_so_does_a_second_one(app, monkeypatch
     assert app.sent[1:] == ["PROBLEM: coinbase:BTCUSD depth: silent 2000s"]
 
 
-def test_one_bad_check_and_the_old_state_file(app, monkeypatch):
-    (app.dir / "health_state.json").write_text('{"fails": 5, "alerted": false}')
+def test_one_bad_check_sends_nothing(app, monkeypatch):
     check(app, monkeypatch, T0 + 9 * HOUR, kraken=2000)
     check(app, monkeypatch, T0 + 9 * HOUR + 300)
     assert app.sent == []
 
 
+RECOVERED = "RECOVERED: collector healthy again"
+
+
+def test_the_all_clear_is_never_lost(app, monkeypatch):
+    late = T0 + 9 * HOUR                                                    # no maintenance then
+    for k in range(2):
+        check(app, monkeypatch, late + k * 300, kraken=2000)
+    check(app, monkeypatch, late + 600, coinbase=2000)                      # kraken is back, coinbase fails once
+    assert len(app.sent) == 1
+    check(app, monkeypatch, late + 900)
+    assert app.sent[1:] == [RECOVERED]
+
+
+def test_the_all_clear_while_another_is_in_maintenance(app, monkeypatch):
+    for k in range(2):
+        check(app, monkeypatch, T0 + HOUR + k * 300, coinbase=2000, kraken=2000)
+    check(app, monkeypatch, T0 + HOUR + 600, coinbase=2000)                 # kraken is back, coinbase still planned
+    assert app.sent[1:] == [RECOVERED]
+
+
+def test_down_before_its_own_maintenance_started(app, monkeypatch):
+    for k in range(2):
+        check(app, monkeypatch, T0 - 900 + k * 300, coinbase=2000)
+    for minute in range(5, 260, 5):
+        check(app, monkeypatch, T0 + minute * 60, coinbase=2000)
+    assert len(app.sent) == 1                                               # quiet, but not called recovered
+    check(app, monkeypatch, T0 + 265 * 60)
+    assert app.sent[1:] == [RECOVERED]
+
+
+def test_a_message_that_could_not_be_sent_is_tried_again(app, monkeypatch):
+    works = []
+    monkeypatch.setattr(sys.modules["notify"], "send", lambda s, b: app.sent.append(s) or bool(works))
+    for k in range(3):
+        check(app, monkeypatch, T0 + 9 * HOUR + k * 300, kraken=2000)
+    assert len(app.sent) == 2
+    works.append(1)
+    check(app, monkeypatch, T0 + 9 * HOUR + 900, kraken=2000)
+    check(app, monkeypatch, T0 + 9 * HOUR + 1200, kraken=2000)
+    assert len(app.sent) == 3
+
+
 def test_an_unreadable_list_hides_nothing(app, monkeypatch):
     (app.dir / "maintenance.json").write_text("{oops")
     for k in range(2):
-        ok, _ = check(app, monkeypatch, T0 + HOUR + k * 300, coinbase=2000)
-    assert not ok and len(app.sent) == 1
+        check(app, monkeypatch, T0 + HOUR + k * 300, coinbase=2000)
+    assert any("coinbase" in p for p in app.h.run()[2]) and len(app.sent) == 1
+
+
+def test_a_notice_is_not_proof_that_prices_are_saved(app, monkeypatch):
+    notice(app)
+    now = time.time()
+    (app.dir / "status-a.json").write_text(json.dumps({"started": now - 5000, "written": now, "last_seen": {
+        f"{ex}:BTCUSD": {"depth": now, "trade": now} for ex in ("coinbase", "kraken")}}))
+    assert app.h.run()[2] == ["no Parquet file written in the last 10 min"]
 
 
 @pytest.mark.parametrize("rows, hours", [
@@ -112,6 +161,21 @@ def test_a_notice_outlives_its_file(app):
     for p in (app.dir / "data").rglob("*.parquet"):
         p.unlink()
     assert "kraken" in app.m.planned(later + 1)
+
+
+def test_a_report_four_days_late_still_names_it(app):
+    day = (int(time.time()) // 86400 - 4) * 86400
+    notice(app, start_ms=(day + HOUR) * 1000, end_ms=(day + 2 * HOUR) * 1000)
+    assert app.m.on_day("kraken", day, day + 86400) == "01:00-02:00"
+
+
+def test_health_check_and_upload_at_the_same_time(app):
+    from concurrent.futures import ThreadPoolExecutor
+    for k in range(20):
+        notice(app, notice_id=str(k), start_ms=int(time.time() * 1000), end_ms=int(time.time() * 1000) + 1000 * k)
+    with ThreadPoolExecutor(8) as pool:
+        assert {len(r) for r in pool.map(lambda _: app.m._recorded(), range(40))} == {20}
+    assert len(json.loads((app.dir / "maintenance_state.json").read_text())) == 20
 
 
 def test_the_nightly_report_says_it_was_announced(app, monkeypatch):

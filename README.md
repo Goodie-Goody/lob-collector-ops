@@ -87,7 +87,7 @@ Alerts are **phone notifications through [ntfy](https://ntfy.sh)**, not emails.
 
 Test builds (`--no-upload`, `--dry-run`, `--check`) send nothing.
 
-Kraken's and OKX's maintenance is read automatically. For any other exchange, add it to `collector/maintenance.json` (UTC), then on the server: `cd ~/ops && git pull && cp collector/maintenance.json ~/collector/`. No restart needed.
+Kraken's and OKX's maintenance is read automatically. For any other exchange, add it to `collector/maintenance.json` (UTC), then on the server: `cd ~/ops && git pull && cp collector/maintenance.json ~/collector/maintenance.new && mv ~/collector/maintenance.new ~/collector/maintenance.json`. No restart needed.
 
 Subscribe once on each phone:
 
