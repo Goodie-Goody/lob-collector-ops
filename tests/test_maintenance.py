@@ -169,6 +169,16 @@ def test_a_report_four_days_late_still_names_it(app):
     assert app.m.on_day("kraken", day, day + 86400) == "01:00-02:00"
 
 
+def test_a_report_forty_days_late_still_names_it(app):
+    """Uploads stopped for 40 days: the raw files are all still there, and so is the notice."""
+    day = (int(time.time()) // 86400 - 40) * 86400
+    notice(app, start_ms=(day + HOUR) * 1000, end_ms=(day + 2 * HOUR) * 1000)
+    assert app.m.on_day("kraken", day, day + 86400) == "01:00-02:00"
+    for p in (app.dir / "data").rglob("*.parquet"):
+        p.unlink()                                  # uploaded and cleaned up: now it may go
+    assert app.m.on_day("kraken", day, day + 86400) == ""
+
+
 def test_health_check_and_upload_at_the_same_time(app):
     from concurrent.futures import ThreadPoolExecutor
     for k in range(20):

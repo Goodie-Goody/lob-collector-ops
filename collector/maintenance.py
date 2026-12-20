@@ -25,7 +25,8 @@ def _ms(text):
 
 
 def _recorded():
-    """The latest row of every notice of the last 30 days, kept up to date from the recorder's files.
+    """The latest row of every notice still in the recorder's files, and of the last 30 days.
+    Raw files stay until their day is uploaded, so a late report still finds its notices.
     The health check and the nightly upload both call this, so one waits for the other."""
     import pyarrow.parquet as pq
     path, now = APP / "maintenance_state.json", time.time()
@@ -35,7 +36,7 @@ def _recorded():
             known = json.loads(path.read_text())
         except Exception:
             known = {}
-        before = dict(known)
+        before, on_disk = dict(known), set()
         for p in sorted((APP / "data" / "maintenance").rglob("*.parquet")):
             try:
                 rows = pq.read_table(p).to_pylist()
@@ -43,9 +44,10 @@ def _recorded():
                 continue
             for r in rows:
                 k = f"{r['exchange']}|{r['notice_id']}"
+                on_disk.add(k)
                 if r["timestamp_ms"] >= known.get(k, r)["timestamp_ms"]:
                     known[k] = r
-        known = {k: r for k, r in known.items() if (r["end_ms"] or r["start_ms"]) / 1000 > now - KEEP_S}
+        known = {k: r for k, r in known.items() if k in on_disk or (r["end_ms"] or r["start_ms"]) / 1000 > now - KEEP_S}
         if known != before:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(known))
