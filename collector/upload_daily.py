@@ -677,6 +677,8 @@ def run_main():
             shutil.rmtree(STAGE, ignore_errors=True)
             report(f"{day}: coverage report replaced on Hugging Face")
             continue
+        # Before the day is marked done: after that, an old notice whose file is gone may be forgotten.
+        notes = {r["series"]: planned_note(r["series"], day) for r in depth}
         sent = upload_day(day, made)
         st["uploaded"][day.isoformat()] = {"files": len(made), "bytes": sent,
                                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -686,7 +688,7 @@ def run_main():
         bad = sorted((r for r in depth if r["available_pct"] < 99.9), key=lambda r: r["available_pct"])
         for r in bad[:10]:
             report(f"   OUTAGE {r['series']}: {r['available_pct']}% available, {r['outages']} outages, "
-                   f"longest {r['longest_outage_s']}s" + planned_note(r["series"], day))
+                   f"longest {r['longest_outage_s']}s" + notes[r["series"]])
         if depth and not bad:
             report("   every depth series at 99.9% availability or better (no real outages)")
         quiet_total = sum(r["quiet_s"] for r in depth)

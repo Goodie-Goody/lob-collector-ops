@@ -233,3 +233,12 @@ def test_a_restart_remembers_what_it_last_heard(tmp_path, monkeypatch):
     assert rc["in_maintenance"](T0 + HOUR) and not rc["in_maintenance"](T0 + 9 * HOUR)
     assert sys.modules["maintenance"].APP == app
 
+
+def test_the_report_names_the_notice_although_the_day_is_marked_done_first(app):
+    """The uploader marks a day done before it writes the report lines: the note is read before that."""
+    import inspect
+    sys.modules.pop("upload_daily", None)
+    up = importlib.import_module("upload_daily")
+    src = inspect.getsource(up.run_main)
+    assert src.index("planned_note(") < src.index('st["uploaded"][day.isoformat()] =') < src.index('notes[r["series"]]')
+
