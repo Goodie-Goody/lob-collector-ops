@@ -229,6 +229,10 @@ def test_a_restart_remembers_what_it_last_heard(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(app))
     rc = runpy.run_path(str(app / "run_collector.py"))
     assert rc["last_seen"] == {"coinbase:BTCUSD": {"depth": 123.0}}
+    assert rc["started"] == rc["launched"]                   # it had heard something: the usual grace
+    (app / f"status-{group}.json").write_text(json.dumps({"last_seen": {}, "started": 1000.0}))
+    never = runpy.run_path(str(app / "run_collector.py"))
+    assert never["started"] == 1000.0 and never["launched"] > 1000.0    # never heard anything: no new grace
     rc["SERIES"][:] = [{"exchange": "coinbase", "assets": ["BTC-USD"]}]
     assert rc["in_maintenance"](T0 + HOUR) and not rc["in_maintenance"](T0 + 9 * HOUR)
     assert sys.modules["maintenance"].APP == app
@@ -241,4 +245,16 @@ def test_the_report_names_the_notice_although_the_day_is_marked_done_first(app):
     up = importlib.import_module("upload_daily")
     src = inspect.getsource(up.run_main)
     assert src.index("planned_note(") < src.index('st["uploaded"][day.isoformat()] =') < src.index('notes[r["series"]]')
+
+
+def test_a_notice_without_an_end_that_crosses_midnight(app):
+    day = (int(time.time()) // 86400 - 40) * 86400
+    notice(app, start_ms=(day + 23 * HOUR) * 1000, end_ms=None)      # assumed to last two hours
+    nxt = day + 86400
+    assert app.m.on_day("kraken", nxt, nxt + 86400) == "23:00-01:00"
+    for p in (app.dir / "data").rglob("*.parquet"):
+        p.unlink()
+    when = datetime.fromtimestamp(day, timezone.utc).date().isoformat()
+    (app.dir / "upload_state.json").write_text(json.dumps({"uploaded": {when: {}}}))
+    assert app.m.on_day("kraken", nxt, nxt + 86400) == "23:00-01:00"   # the second day is not reported yet
 

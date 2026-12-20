@@ -27,9 +27,12 @@ CONFIG = json.loads((APP / "series.json").read_text())
 SERIES = CONFIG["groups"][GROUP]
 STATUS = APP / f"status-{GROUP}.json"
 
-started = time.time()
+started = launched = time.time()
 try:             # what was last heard before a restart, so a restart cannot hide a silent exchange
-    last_seen = json.loads(STATUS.read_text())["last_seen"]
+    _before = json.loads(STATUS.read_text())
+    last_seen = _before["last_seen"]
+    if not last_seen:                   # it never heard anything: keep counting from the first start
+        started = min(started, float(_before["started"]))
 except Exception:
     last_seen = {}   # "exchange:ASSET" -> {"depth": t, "trade": t}
 counts = {}      # "exchange:ASSET" -> {"depth": n, "trade": n}
@@ -93,7 +96,7 @@ def monitor():
             snap = {k: dict(v) for k, v in last_seen.items()}
             cnt = {k: dict(v) for k, v in counts.items()}
         newest = max((t for v in snap.values() for t in v.values()), default=0)
-        if now - newest < 60 or now - started < 180 or in_maintenance(now):
+        if now - newest < 60 or now - launched < 180 or in_maintenance(now):
             sd_notify("WATCHDOG=1")
         tmp = STATUS.with_suffix(".tmp")
         tmp.write_text(json.dumps({

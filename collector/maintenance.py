@@ -54,12 +54,18 @@ def _recorded():
                     known[k] = r
         reported = _reported_days()
         known = {k: r for k, r in known.items()
-                 if k in on_disk or (r["end_ms"] or r["start_ms"]) / 1000 > now - KEEP_S or not _days(r) <= reported}
+                 if k in on_disk or _end_ms(r) / 1000 > now - KEEP_S or not _days(r) <= reported}
         if known != before:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(known))
             tmp.replace(path)
     return list(known.values())
+
+
+def _end_ms(r):
+    """When a notice's silence is assumed to end, as windows() reads it (end, or start + NO_END_S, capped)."""
+    end = r["end_ms"] or r["start_ms"] + NO_END_S * 1000
+    return min(end, r["start_ms"] + LONGEST_S * 1000)
 
 
 def _reported_days():
@@ -73,7 +79,7 @@ def _reported_days():
 def _days(r):
     """The UTC days a notice touches, as 'YYYY-MM-DD'."""
     first = int(r["start_ms"] // 86_400_000)
-    last = int((r["end_ms"] or r["start_ms"]) // 86_400_000)
+    last = int(_end_ms(r) // 86_400_000)
     return {datetime.fromtimestamp(d * 86400, timezone.utc).date().isoformat() for d in range(first, last + 1)}
 
 
