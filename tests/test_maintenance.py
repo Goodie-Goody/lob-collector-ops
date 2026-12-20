@@ -1,5 +1,6 @@
 """Planned maintenance: quiet alerts for the exchange concerned, for as long as announced, and no longer."""
 import importlib
+from pathlib import Path
 from datetime import datetime, timezone
 import json
 import sys
@@ -206,8 +207,10 @@ def test_the_nightly_report_says_it_was_announced(app, monkeypatch):
 
 def test_setup_installs_everything_the_collector_imports():
     setup = (OPS / "oracle_setup.sh").read_text()
-    for f in (OPS / "collector").glob("*.*"):
-        if f.name != "__pycache__":
+    import subprocess
+    tracked = subprocess.run(["git", "ls-files", "collector"], cwd=OPS, capture_output=True, text=True).stdout.split()
+    for f in map(Path, tracked):
+        if True:
             assert f"collector/{f.name}" in setup, f.name
 
 
@@ -222,8 +225,11 @@ def test_a_restart_remembers_what_it_last_heard(tmp_path, monkeypatch):
     group = next(iter(json.loads((app / "series.json").read_text())["groups"]))
     (app / f"status-{group}.json").write_text(json.dumps({"last_seen": {"coinbase:BTCUSD": {"depth": 123.0}}}))
     monkeypatch.setattr(sys, "argv", ["run_collector.py", group])
+    monkeypatch.delitem(sys.modules, "maintenance", raising=False)      # the copy in tmp_path, not the repo's
+    monkeypatch.syspath_prepend(str(app))
     rc = runpy.run_path(str(app / "run_collector.py"))
     assert rc["last_seen"] == {"coinbase:BTCUSD": {"depth": 123.0}}
     rc["SERIES"][:] = [{"exchange": "coinbase", "assets": ["BTC-USD"]}]
     assert rc["in_maintenance"](T0 + HOUR) and not rc["in_maintenance"](T0 + 9 * HOUR)
+    assert sys.modules["maintenance"].APP == app
 
