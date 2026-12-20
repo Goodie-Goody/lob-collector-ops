@@ -27,8 +27,14 @@ CONFIG = json.loads((APP / "series.json").read_text())
 SERIES = CONFIG["groups"][GROUP]
 STATUS = APP / f"status-{GROUP}.json"
 
-started = time.time()
-last_seen = {}   # "exchange:ASSET" -> {"depth": t, "trade": t}
+started = launched = time.time()
+try:             # what was last heard before a restart, so a restart cannot hide a silent exchange
+    _before = json.loads(STATUS.read_text())
+    last_seen = _before["last_seen"]
+    if not last_seen:                   # it never heard anything: keep counting from the first start
+        started = min(started, float(_before["started"]))
+except Exception:
+    last_seen = {}   # "exchange:ASSET" -> {"depth": t, "trade": t}
 counts = {}      # "exchange:ASSET" -> {"depth": n, "trade": n}
 lock = threading.Lock()
 
@@ -71,6 +77,17 @@ def sd_notify(msg):
         pass
 
 
+def in_maintenance(now):
+    """Every exchange of this group is silent as announced: restarting would not help."""
+    try:
+        sys.path.insert(0, str(APP))
+        import maintenance
+        planned = maintenance.planned(now)
+        return all(s["exchange"] in planned for s in SERIES)
+    except Exception:       # unreadable list: the watchdog works as before
+        return False
+
+
 def monitor():
     expected = [series_key(s["exchange"], a) for s in SERIES for a in s["assets"]]
     while True:
@@ -79,7 +96,7 @@ def monitor():
             snap = {k: dict(v) for k, v in last_seen.items()}
             cnt = {k: dict(v) for k, v in counts.items()}
         newest = max((t for v in snap.values() for t in v.values()), default=0)
-        if now - newest < 60 or now - started < 180:
+        if now - newest < 60 or now - launched < 180 or in_maintenance(now):
             sd_notify("WATCHDOG=1")
         tmp = STATUS.with_suffix(".tmp")
         tmp.write_text(json.dumps({
@@ -102,6 +119,7 @@ if __name__ == "__main__":
         # even if the exchange still answers pings
         max_silence=20,
         checkpoint_interval=3600,        # every full book, once an hour
+        maintenance_interval=900,        # what Kraken and OKX announce, every 15 minutes
         on_depth=_touch("depth"),
         on_trade=_touch("trade"),
         log_dir=str(APP / "logs" / GROUP),

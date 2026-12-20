@@ -105,6 +105,7 @@ partly damaged recording.
 * `checkpoints`: the same, once an hour (since December 2026)
 * `gaps`: a break in the message sequence
 * `connections`: a connect or disconnect
+* `maintenance`: maintenance announced by Kraken or OKX (since December 2026)
 * `funding`, `funding_settlements`, `open_interest`, `liquidations`: futures only
 * `coverage`: the quality report, one row per series and day
 

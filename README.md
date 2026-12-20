@@ -83,9 +83,11 @@ Alerts are **phone notifications through [ntfy](https://ntfy.sh)**, not emails.
 | Raw upload | Every night: what was uploaded, any series under 99.9% coverage, current health. Also if it fails |
 | Features | Every night: how many series were published, any left out. Also if it fails |
 | Old days | Every 10 days done, at the end, or if it stops on an error |
-| Recorder health | After two failing checks in a row (10 minutes), and when it recovers |
+| Recorder health | When an exchange fails two checks in a row (10 minutes), and when everything is fine again. No message for an exchange that is down for maintenance it announced, until 30 minutes after the announced end |
 
 Test builds (`--no-upload`, `--dry-run`, `--check`) send nothing.
+
+Kraken's and OKX's maintenance is read automatically. For any other exchange, add it to `collector/maintenance.json` (UTC), then on the server: `cd ~/ops && git pull && cp collector/maintenance.json ~/collector/maintenance.new && mv ~/collector/maintenance.new ~/collector/maintenance.json`. No restart needed.
 
 Subscribe once on each phone:
 

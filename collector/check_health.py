@@ -5,8 +5,11 @@ series.json: status file fresh (<120 s), every series has depth <300 s and
 trades <600 s old. Also: a Parquet file written in the last 10 min, disk
 >10 GB free, and (once a token exists) yesterday on Hugging Face by 02:00.
 
-Alerts (ntfy): a PROBLEM message after two failing checks in a row (10 min, so a
-restart does not alert), and a RECOVERED message when it clears. Optional
+Alerts (ntfy): a PROBLEM message when an exchange (or anything else) fails two
+checks in a row (10 min, so a restart does not alert), also when another one is
+already failing, and a RECOVERED message when everything is fine again. An
+exchange silent during maintenance it announced (maintenance.py) is not a
+problem until 30 minutes after the announced end. Optional
 Healthchecks.io ping if ~/collector/hc_url exists.
 """
 import json
@@ -18,7 +21,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
-STATE = APP / "health_state.json"
+STATE = APP / "alerts.json"      # not health_state.json: an older version of this file could not read it
+PLANNED = "planned maintenance"
 
 
 def series_key(exchange, asset):
@@ -34,8 +38,18 @@ def series_key(exchange, asset):
     return f"{exchange}:{a}"
 
 
+def source(problem):
+    """What a problem is about: an exchange, a [group], or 'disk low', 'upload'..."""
+    return problem.split("]")[0] + "]" if problem.startswith("[") else problem.split(":")[0]
+
+
 def run():
     """Return (ok, summary line, list of problems)."""
+    return check()[:3]
+
+
+def check():
+    """The same, and the exchanges that are silent as planned."""
     config = json.loads((APP / "series.json").read_text())
     now = time.time()
     problems = []
@@ -64,7 +78,8 @@ def run():
                     problems.append(f"{k} {kind}: silent {now - t:.0f}s")
 
     files = list((APP / "data").rglob("*.parquet"))
-    recent = [p for p in files if now - p.stat().st_mtime < 600]
+    # market data only: a new maintenance notice does not show that prices reach the disk
+    recent = [p for p in files if now - p.stat().st_mtime < 600 and "maintenance" not in p.relative_to(APP / "data").parts[:1]]
     if now - oldest_start > 600 and not recent:
         problems.append("no Parquet file written in the last 10 min")
 
@@ -82,42 +97,63 @@ def run():
         if utc.hour >= 2 and yday >= "2026-12-12" and yday not in uploaded:
             problems.append(f"upload: {yday} not on Hugging Face yet (journalctl -u lob-upload)")
 
+    quiet = {}
+    try:
+        import maintenance
+        until = maintenance.planned(now)
+        quiet = {source(p): until[source(p)] for p in problems if source(p) in until}
+        problems = [p for p in problems if source(p) not in quiet]
+    except Exception as e:      # never let this hide a real problem
+        problems.append(f"maintenance: list unreadable ({e.__class__.__name__}: {e})")
+
     ok = not problems
     summary = ("healthy" if ok else "PROBLEM") + \
-        f" | groups={len(config['groups'])} files={len(files)} recent10m={len(recent)} disk_free={free_gb:.0f}GB"
-    return ok, summary, problems
+        f" | groups={len(config['groups'])} files={len(files)} recent10m={len(recent)} disk_free={free_gb:.0f}GB" + \
+        "".join(f" | {PLANNED}: {ex} silent, alerts back at {datetime.fromtimestamp(t, timezone.utc):%H:%M} UTC"
+                for ex, t in sorted(quiet.items()))
+    return ok, summary, problems, set(quiet)
 
 
-def alert(ok, summary, problems):
-    """Send an alert on a confirmed change of state."""
+def alert(ok, summary, problems, quiet=()):
+    """Send a message when something has failed twice in a row, and one when all of it is fine again.
+
+    fails    how many checks in a row each source has failed
+    alerted  sources failing now that a message was sent for
+    owed     every source a message was sent for since the last all-clear
+    """
     try:
         st = json.loads(STATE.read_text())
-    except Exception:
-        st = {"fails": 0, "alerted": False}
-    if ok:
-        if st.get("alerted"):
-            from notify import send
-            send("RECOVERED: collector healthy again", summary)
-        st = {"fails": 0, "alerted": False}
-    else:
-        st["fails"] = st.get("fails", 0) + 1
-        if st["fails"] >= 2 and not st.get("alerted"):
-            from notify import send
-            body = summary + "\n\n" + "\n".join("- " + p for p in problems) + \
-                "\n\nOn the VM:  ~/collector/venv/bin/python ~/collector/check_health.py" \
-                "\n             journalctl -u 'lob-collector@*' --since '-30 min'"
-            st["alerted"] = send("PROBLEM: " + (problems[0] if problems else "collector"), body)
-    STATE.write_text(json.dumps(st))
+        fails, alerted, owed = dict(st["fails"]), set(st["alerted"]), set(st["owed"])
+    except Exception:           # first run
+        fails, alerted, owed = {}, set(), set()
+    failing = {source(p) for p in problems}
+    fails = {k: fails.get(k, 0) + 1 for k in failing}
+    alerted &= failing          # so that it alerts again if it comes back, or outlasts its maintenance
+    new = sorted(k for k in failing if fails[k] >= 2 and k not in alerted)
+    if new:
+        from notify import send
+        body = summary + "\n\n" + "\n".join("- " + p for p in problems) + \
+            "\n\nOn the VM:  ~/collector/venv/bin/python ~/collector/check_health.py" \
+            "\n             journalctl -u 'lob-collector@*' --since '-30 min'"
+        if send("PROBLEM: " + next(p for p in problems if source(p) == new[0]), body):
+            alerted |= set(new)
+            owed |= set(new)
+    # Silent because of maintenance is not recovered: the all-clear waits for it.
+    if ok and owed and not owed & set(quiet):
+        from notify import send
+        if send("RECOVERED: collector healthy again", summary):
+            owed = set()
+    STATE.write_text(json.dumps({"fails": fails, "alerted": sorted(alerted), "owed": sorted(owed)}))
 
 
 if __name__ == "__main__":
     sys.path.insert(0, str(APP))
-    ok, summary, problems = run()
+    ok, summary, problems, quiet = check()
     print(summary)
     for p in problems:
         print("  -", p)
     if "--no-alert" not in sys.argv:
-        alert(ok, summary, problems)
+        alert(ok, summary, problems, quiet)
     hc = APP / "hc_url"
     if hc.exists():
         url = hc.read_text().strip() + ("" if ok else "/fail")
