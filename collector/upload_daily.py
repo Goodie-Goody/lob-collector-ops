@@ -579,6 +579,18 @@ def report(line):
     REPORT.append(line)
 
 
+def planned_note(series, day):
+    """' (maintenance announced for 15:00-19:00 UTC)' if the exchange announced any for this day."""
+    sys.path.insert(0, str(APP))
+    try:
+        import maintenance
+        lo = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+        when = maintenance.on_day(series.split("/")[1], lo, lo + 86400)
+    except Exception as e:  # noqa: BLE001 - the report must go out
+        return f" (maintenance list unreadable: {e})"
+    return f" (maintenance announced for {when} UTC)" if when else ""
+
+
 def daily_email(subject):
     """One notification per run: what was uploaded, the coverage, and current health."""
     sys.path.insert(0, str(APP))
@@ -674,7 +686,7 @@ def run_main():
         bad = sorted((r for r in depth if r["available_pct"] < 99.9), key=lambda r: r["available_pct"])
         for r in bad[:10]:
             report(f"   OUTAGE {r['series']}: {r['available_pct']}% available, {r['outages']} outages, "
-                   f"longest {r['longest_outage_s']}s")
+                   f"longest {r['longest_outage_s']}s" + planned_note(r["series"], day))
         if depth and not bad:
             report("   every depth series at 99.9% availability or better (no real outages)")
         quiet_total = sum(r["quiet_s"] for r in depth)

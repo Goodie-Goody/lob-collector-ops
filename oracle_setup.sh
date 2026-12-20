@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Oracle lob-collector setup: crypto-lob-stream 0.12.4, one process per group
+# Oracle lob-collector setup: crypto-lob-stream, one process per group
 # in collector/series.json, writing Parquet to local disk. Safe to re-run:
 # after editing series.json, run `git pull && bash oracle_setup.sh` again.
 set -euo pipefail
@@ -7,7 +7,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR=/home/ubuntu
 APP=$HOME_DIR/collector
-PKG_VERSION=0.13.0
+PKG_VERSION=0.14.0
 
 echo "== 1/6 System: UTC clock, packages, journal cap"
 sudo timedatectl set-timezone UTC
@@ -36,7 +36,7 @@ mkdir -p "$APP"/{data,logs}
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[fast]==$PKG_VERSION" "huggingface_hub>=0.25"
 
 echo "== 4/6 Collector files from the repo"
-cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/series.json" "$APP/"
+cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/maintenance.json" "$REPO/collector/series.json" "$APP/"
 mkdir -p "$HOME_DIR/tools"
 cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
 COLLECTOR_GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.load(open('$APP/series.json'))['groups']))")

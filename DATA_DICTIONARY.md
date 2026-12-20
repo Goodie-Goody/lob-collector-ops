@@ -166,6 +166,25 @@ One row per websocket connect or disconnect.
 | `event` | string | `connect` or `disconnect` |
 | `detail` | string | the URL on connect; the reason (close code or error) on disconnect |
 
+## `maintenance` (from December 2026)
+
+Maintenance announced by Kraken and OKX, read every 15 minutes. One row when a notice appears and one each time it
+changes, so use the last row of each `notice_id`. After a restart, notices still listed are saved again. This is what
+the exchange planned, not what happened: for that, use `connections` and the coverage report.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `timestamp_ms` | int64 | when the notice was read |
+| `exchange`, `asset` | string | `kraken`, `okx` or `okx_swap` (OKX has one feed for both); `asset` is always `ALL` |
+| `notice_id` | string | the exchange's id; for OKX, made of the start time, service and title |
+| `state` | string | `scheduled`, `ongoing`, `pre_open`, or `removed`: no longer listed. Before `start_ms` that means called off or moved, after it started or finished |
+| `start_ms`, `end_ms` | int64 | announced start and expected end (can be empty) |
+| `affects` | string | services affected: not every notice stops market data |
+| `title`, `url` | string | as sent |
+
+Other exchanges are not in this table. Maintenance we know of from them is listed by hand in
+[`maintenance.json`](https://github.com/Goodie-Goody/lob-collector-ops/blob/main/collector/maintenance.json).
+
 ---
 
 ## Futures tables

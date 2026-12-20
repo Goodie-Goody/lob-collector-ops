@@ -102,6 +102,7 @@ if __name__ == "__main__":
         # even if the exchange still answers pings
         max_silence=20,
         checkpoint_interval=3600,        # every full book, once an hour
+        maintenance_interval=900,        # what Kraken and OKX announce, every 15 minutes
         on_depth=_touch("depth"),
         on_trade=_touch("trade"),
         log_dir=str(APP / "logs" / GROUP),
