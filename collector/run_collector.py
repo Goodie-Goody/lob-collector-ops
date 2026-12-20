@@ -28,7 +28,10 @@ SERIES = CONFIG["groups"][GROUP]
 STATUS = APP / f"status-{GROUP}.json"
 
 started = time.time()
-last_seen = {}   # "exchange:ASSET" -> {"depth": t, "trade": t}
+try:             # what was last heard before a restart, so a restart cannot hide a silent exchange
+    last_seen = json.loads(STATUS.read_text())["last_seen"]
+except Exception:
+    last_seen = {}   # "exchange:ASSET" -> {"depth": t, "trade": t}
 counts = {}      # "exchange:ASSET" -> {"depth": n, "trade": n}
 lock = threading.Lock()
 
@@ -71,6 +74,17 @@ def sd_notify(msg):
         pass
 
 
+def in_maintenance(now):
+    """Every exchange of this group is silent as announced: restarting would not help."""
+    try:
+        sys.path.insert(0, str(APP))
+        import maintenance
+        planned = maintenance.planned(now)
+        return all(s["exchange"] in planned for s in SERIES)
+    except Exception:       # unreadable list: the watchdog works as before
+        return False
+
+
 def monitor():
     expected = [series_key(s["exchange"], a) for s in SERIES for a in s["assets"]]
     while True:
@@ -79,7 +93,7 @@ def monitor():
             snap = {k: dict(v) for k, v in last_seen.items()}
             cnt = {k: dict(v) for k, v in counts.items()}
         newest = max((t for v in snap.values() for t in v.values()), default=0)
-        if now - newest < 60 or now - started < 180:
+        if now - newest < 60 or now - started < 180 or in_maintenance(now):
             sd_notify("WATCHDOG=1")
         tmp = STATUS.with_suffix(".tmp")
         tmp.write_text(json.dumps({

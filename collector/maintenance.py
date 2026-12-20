@@ -20,6 +20,11 @@ NO_END_S = 2 * 3600             # assumed length when no end is given
 HARMLESS = {"block trading", "trading bot", "spread trading", "copy trading", "trading (some accounts)", "spot_rest"}
 
 
+def harmless(service):
+    """Kraken futures and FIX are separate systems: we record Kraken spot over websocket."""
+    return service in HARMLESS or service.startswith("futures_") or service.endswith("_fix")
+
+
 def _ms(text):
     return int(datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).timestamp() * 1000)
 
@@ -79,7 +84,7 @@ def windows():
         out += [(ex, _ms(m["start"]) / 1000, _ms(m["end"]) / 1000, m["title"]) for ex in m["exchanges"]]
     for r in _recorded():
         affects = {a.strip() for a in (r["affects"] or "").split(",")} - {""}
-        if affects and affects <= HARMLESS:
+        if affects and all(harmless(a) for a in affects):
             continue
         start, end = r["start_ms"], r["end_ms"] or r["start_ms"] + NO_END_S * 1000
         if r["state"] == "removed":

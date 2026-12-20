@@ -364,7 +364,9 @@ was recorded:
 | 12 to 15 Dec 2026 | crypto-lob-stream 0.10.0 on Oracle Cloud | adds the `connections` table, full liquidation fields and funding settlements |
 | 15 Dec 2026 to 17 Dec 2026 | crypto-lob-stream 0.11.0 with uvloop on Oracle Cloud | adds `trades.fill_count` (exact OKX trade counts) |
 | 17 to 18 Dec 2026 | crypto-lob-stream 0.12.0 on Oracle Cloud, 0.12.2 from later the same morning | Bybit linear funding up to once a second (was about six rows a day); deeper books: Bybit linear 200 levels (was 50), Kraken 100 (was 25); 0.12.2 reconnects at once after a drop instead of after 5 s |
-| 18 Dec 2026 onwards | crypto-lob-stream 0.12.4 on Oracle Cloud | OKX `next_funding_ms` is saved correctly (earlier files were corrected afterwards) |
+| 18 to 20 Dec 2026 | crypto-lob-stream 0.12.4 on Oracle Cloud | OKX `next_funding_ms` is saved correctly (earlier files were corrected afterwards) |
+| 20 Dec 2026 | crypto-lob-stream 0.13.0 on Oracle Cloud, from the evening | adds the hourly `checkpoints` |
+| from the update to 0.14.0 | crypto-lob-stream 0.14.0 on Oracle Cloud | adds the `maintenance` table |
 
 Shorter interruptions: 30 August starts at 15:10 UTC and 17 September late in the day. Series added on 12 December
 2026 start that evening. Bybit spot is missing from 17:45 UTC on 12 December to 02:39 on 13 December.

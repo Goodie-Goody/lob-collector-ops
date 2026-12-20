@@ -1,5 +1,6 @@
 """Planned maintenance: quiet alerts for the exchange concerned, for as long as announced, and no longer."""
 import importlib
+from datetime import datetime, timezone
 import json
 import sys
 import time
@@ -143,7 +144,8 @@ def test_a_notice_is_not_proof_that_prices_are_saved(app, monkeypatch):
     ([{"exchange": "okx"}, {"exchange": "okx", "state": "removed", "timestamp_ms": (T0 + 1800) * 1000}], 1),   # over early
     ([{"end_ms": None}], 2.5),
     ([{"end_ms": (T0 + 90 * HOUR) * 1000}], 12.5),                                          # never longer than 12 hours
-    ([{"affects": "spot_rest"}], 0), ([{"affects": "trading bot"}], 0), ([{"affects": ""}], 1.5)])
+    ([{"affects": "spot_rest"}], 0), ([{"affects": "trading bot"}], 0), ([{"affects": ""}], 1.5),
+    ([{"affects": "futures_ws, futures_trading"}], 0), ([{"affects": "spot_fix"}], 0), ([{"affects": "spot_ws, futures_ws"}], 1.5)])
 def test_how_long_alerts_stay_quiet(app, monkeypatch, rows, hours):
     monkeypatch.setattr(app.m.time, "time", lambda: T0 + 1)
     for r in rows:
@@ -207,3 +209,21 @@ def test_setup_installs_everything_the_collector_imports():
     for f in (OPS / "collector").glob("*.*"):
         if f.name != "__pycache__":
             assert f"collector/{f.name}" in setup, f.name
+
+
+def test_a_restart_remembers_what_it_last_heard(tmp_path, monkeypatch):
+    """A recorder restarted during an outage must not look freshly started to the health check,
+    and the watchdog must not keep restarting it during announced maintenance."""
+    import runpy
+    app = tmp_path / "collector"
+    app.mkdir()
+    for f in ("run_collector.py", "series.json", "maintenance.py", "maintenance.json"):
+        (app / f).write_text((OPS / "collector" / f).read_text())
+    group = next(iter(json.loads((app / "series.json").read_text())["groups"]))
+    (app / f"status-{group}.json").write_text(json.dumps({"last_seen": {"coinbase:BTCUSD": {"depth": 123.0}}}))
+    monkeypatch.setattr(sys, "argv", ["run_collector.py", group])
+    rc = runpy.run_path(str(app / "run_collector.py"))
+    assert rc["last_seen"] == {"coinbase:BTCUSD": {"depth": 123.0}}
+    rc["SERIES"][:] = [{"exchange": "coinbase", "assets": ["BTC-USD"]}]
+    assert rc["in_maintenance"](T0 + HOUR) and not rc["in_maintenance"](T0 + 9 * HOUR)
+
