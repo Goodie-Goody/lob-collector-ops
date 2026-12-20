@@ -175,8 +175,11 @@ def test_a_report_forty_days_late_still_names_it(app):
     notice(app, start_ms=(day + HOUR) * 1000, end_ms=(day + 2 * HOUR) * 1000)
     assert app.m.on_day("kraken", day, day + 86400) == "01:00-02:00"
     for p in (app.dir / "data").rglob("*.parquet"):
-        p.unlink()                                  # uploaded and cleaned up: now it may go
-    assert app.m.on_day("kraken", day, day + 86400) == ""
+        p.unlink()          # the file it was announced in is uploaded and cleaned up, its own day is not
+    assert app.m.on_day("kraken", day, day + 86400) == "01:00-02:00"
+    when = datetime.fromtimestamp(day, timezone.utc).date().isoformat()
+    (app.dir / "upload_state.json").write_text(json.dumps({"uploaded": {when: {}}}))
+    assert app.m.on_day("kraken", day, day + 86400) == ""       # reported: now it may go
 
 
 def test_health_check_and_upload_at_the_same_time(app):

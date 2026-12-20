@@ -25,8 +25,8 @@ def _ms(text):
 
 
 def _recorded():
-    """The latest row of every notice still in the recorder's files, and of the last 30 days.
-    Raw files stay until their day is uploaded, so a late report still finds its notices.
+    """The latest row of every notice still in the recorder's files, of the last 30 days, or of a day
+    the nightly report has not covered yet, so a late report still finds it.
     The health check and the nightly upload both call this, so one waits for the other."""
     import pyarrow.parquet as pq
     path, now = APP / "maintenance_state.json", time.time()
@@ -47,12 +47,29 @@ def _recorded():
                 on_disk.add(k)
                 if r["timestamp_ms"] >= known.get(k, r)["timestamp_ms"]:
                     known[k] = r
-        known = {k: r for k, r in known.items() if k in on_disk or (r["end_ms"] or r["start_ms"]) / 1000 > now - KEEP_S}
+        reported = _reported_days()
+        known = {k: r for k, r in known.items()
+                 if k in on_disk or (r["end_ms"] or r["start_ms"]) / 1000 > now - KEEP_S or not _days(r) <= reported}
         if known != before:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(known))
             tmp.replace(path)
     return list(known.values())
+
+
+def _reported_days():
+    """Days the nightly report has covered. Unreadable: none, so nothing is forgotten."""
+    try:
+        return set(json.loads((APP / "upload_state.json").read_text())["uploaded"])
+    except Exception:
+        return set()
+
+
+def _days(r):
+    """The UTC days a notice touches, as 'YYYY-MM-DD'."""
+    first = int(r["start_ms"] // 86_400_000)
+    last = int((r["end_ms"] or r["start_ms"]) // 86_400_000)
+    return {datetime.fromtimestamp(d * 86400, timezone.utc).date().isoformat() for d in range(first, last + 1)}
 
 
 def windows():
