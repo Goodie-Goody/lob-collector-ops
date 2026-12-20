@@ -1,2 +1,7 @@
 t/
 __pycache__/
+
+# written by the recorder and health check on the server
+collector/maintenance_state.*
+collector/alerts.json
+collector/status-*.json
