@@ -25,6 +25,24 @@ if [ "${1:-}" = "--rebuild-on" ]; then
   [[ "$UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "--rebuild-on needs the first day NOT to rebuild, e.g. 2026-12-23"; exit 1; }
   SINCE="${3:-}"
   [ -z "$SINCE" ] || [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "the second date (first day to rebuild) must look like 2026-12-07"; exit 1; }
+  # real calendar dates, read the way old_days.py reads them, and in order
+  python3 - "$UNTIL" "$SINCE" <<'PY' || exit 1
+import sys
+from datetime import date
+try:
+    until = date.fromisoformat(sys.argv[1])
+    since = date.fromisoformat(sys.argv[2]) if sys.argv[2] else None
+except ValueError as e:
+    sys.exit(f"not a real date: {e}")
+if since and since >= until:
+    sys.exit("the first day to rebuild must be before the first day NOT rebuilt")
+PY
+  # a rebuild already running keeps the dates it was started with: refuse to change them under it
+  WANT="old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}"
+  if systemctl is-active -q lob-features-rebuild.service \
+     && ! systemctl cat lob-features-rebuild.service 2>/dev/null | grep -q -- "${WANT}\$"; then
+    echo "a rebuild is running with other dates: stop it first (--rebuild-off)"; exit 1
+  fi
 fi
 
 mkdir -p "$APP"

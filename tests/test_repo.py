@@ -65,3 +65,13 @@ def test_kraken_files_are_in_the_checksum_lists():
     rx = re.compile(re.search(r'DAYFILE = re.compile\(r"(.*)"\)', src).group(1))
     assert rx.match("v2/depth/kraken/BTC/USD/2026-10-01.parquet") and rx.match("v2/depth/okx/BTC-USDT/2026-10-01.parquet")
     assert not rx.match("v2/manifests/2026-10-01.csv")
+
+
+@pytest.mark.parametrize("args,why", [(["2026-02-31"], "not a real date"),
+                                      (["2026-12-22", "2026-12-23"], "must be before"),
+                                      (["22-12-2026"], "needs the first day")])
+def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, why):
+    r = subprocess.run(["bash", str(OPS / "features" / "setup.sh"), "--rebuild-on", *args],
+                       env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert r.returncode != 0 and why in r.stdout + r.stderr
+    assert list(tmp_path.iterdir()) == []                              # nothing made

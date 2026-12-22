@@ -78,3 +78,48 @@ def test_rebuild_needs_a_last_day(world):
 def test_rebuild_can_start_from_a_day(world):
     r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--since", str(DAYS[1]), "--plan")
     assert r.returncode == 0 and str(DAYS[0]) not in r.stdout and str(DAYS[1]) in r.stdout, r.stdout + r.stderr
+
+
+def test_a_mode_written_with_an_equals_sign_still_gets_its_own_folder(world):
+    keep = world.features / "old" / "state.json"
+    before = keep.read_text()
+    r = world.run("old_days.py", f"--compare={DAYS[2]}", "--series", SERIES[0])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert keep.read_text() == before                                  # the old-days record is untouched
+    r = world.run("old_days.py", "--reb", "--until", str(DAYS[2]))     # no abbreviations: one name, one folder
+    assert r.returncode != 0
+
+
+def test_a_rebuilt_day_is_done_only_for_the_package_that_built_it(world):
+    st = world.features / "rebuild" / "state.json"
+    record = json.loads(st.read_text())
+    plan = lambda: world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--plan").stdout  # noqa: E731
+    assert plan().count("  done") == 2
+    for d in record["done"].values():
+        d["package"] = "0.0.1"                                          # built by an older package
+    st.write_text(json.dumps(record))
+    assert plan().count("  done") == 0
+
+
+def test_a_series_that_fails_to_build_leaves_the_day_as_published(world, monkeypatch, tmp_path):
+    import importlib.util
+    import pytest
+    monkeypatch.setenv("FEATURES_DIR", str(tmp_path))
+    monkeypatch.setenv("COLLECTOR_DIR", str(world.collector))
+    monkeypatch.syspath_prepend(str(world.features))
+    spec = importlib.util.spec_from_file_location("old_days_t", world.features / "old_days.py")
+    od = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(od)
+    calls = []
+    monkeypatch.setattr(od.fd, "build_day", lambda day, **k: [
+        {"series": SERIES[0], "status": "ok", "published": True},
+        {"series": SERIES[1], "status": "error", "published": False, "detail": "killed (out of memory?)"}])
+    for name in ("stage", "upload", "save_state"):
+        monkeypatch.setattr(od.fd, name, lambda *a, n=name: calls.append(n))
+    monkeypatch.setattr(od, "withdraw_stale", lambda *a: calls.append("withdraw"))
+    monkeypatch.setattr(od, "wait_turn", lambda: None)
+    files = {DAYS[0]: {sid: {"depth": 1, "trades": 1} for sid in SERIES}}
+    sent = []
+    with pytest.raises(RuntimeError, match="not rebuilt"):
+        od.run_all(files, lambda s, b: sent.append(s + b), until=DAYS[2])
+    assert calls == [] and "NOT REBUILT" in "".join(sent)
