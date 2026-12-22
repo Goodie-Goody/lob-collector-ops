@@ -26,8 +26,8 @@ They are computed from [Crypto LOB Stream](https://huggingface.co/datasets/Goood
 [crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi), so every number can be
 rebuilt and checked.
 
-* **Spot:** Binance, Bybit, OKX, Coinbase and Kraken, 142 columns
-* **Perpetuals:** Binance USDT-M, Bybit linear and OKX swap, the same 142 plus 24 for funding, open interest and liquidations
+* **Spot:** Binance, Bybit, OKX, Coinbase and Kraken, 143 columns
+* **Perpetuals:** Binance USDT-M, Bybit linear and OKX swap, the same 143 plus 24 for funding, open interest and liquidations
 * **Coins:** BTC, ETH and SOL on every feed; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some
 * **Period:** 30 Aug 2026 to today, a new day every night, with [some missing days](#know-before-you-use-it)
 * **Format:** Parquet, one file per series per UTC day, always 1,440 rows
@@ -59,8 +59,10 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 ## Know before you use it
 
-* **Keep minutes where `qc_book_outage_s` is 0**, as in the example above. During an outage, some Binance, Bybit and OKX
-  spot columns hold the last known book.
+* **Keep minutes where `qc_book_outage_s` is 0**, as in the example above. During an outage, book columns keep the
+  last known book until the silence has lasted a minute (what a live system would have seen), then are empty. On Binance,
+  Bybit and OKX spot, the columns shared with the MAIC study keep the last known book throughout.
+  `qc_book_outage_s` itself is only known afterwards, so don't feed it to a model: use `book_age_s` for that.
 * **There are two order-flow imbalances.** `OFI_*` is the imbalance of trades. `ofi_book_*` is the imbalance of changes
   in the book, which is what most papers mean.
 * **Before 17 Dec 2026**, Bybit perpetuals have hardly any funding rates, and BTC depth within 2 bps is often unknown on
@@ -104,6 +106,7 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 **Quality**
 
 * `qc_book_valid_frac`, `qc_book_outage_s`: share of the minute with a complete, in-sequence book; seconds lost to a recording outage
+* `book_age_s`: seconds since the last order-book message before the minute ended. Unlike `qc_book_outage_s`, known at the time, so a model may use it to see a feed going quiet
 * `qc_trades_present`, `qc_trades_warm`: trades were recorded; the longest window is full
 * `qc_book_depth_{k}bps_coverage`, `qc_slip_{n}k_coverage`: share of the minute in which the recorded book reached far enough
 * `qc_book_crossed_frac`, `qc_mid_trade_gap_bps`, `qc_book_reach_bps_min`, `qc_book_snapshot_age_min`: further checks on the rebuilt book
@@ -111,6 +114,14 @@ with symbols written without separators (`BTCUSDT`, `BTCUSD`).
 
 `quality/<YYYY-MM-DD>.csv` (and the same as `.parquet`) sums up each series and day. A series is left out of a day if its book was
 never valid, was crossed more than 1% of the time, or sat too far from the trades; the report says so.
+
+## Changes
+
+* **December 2026: every day rebuilt with crypto-lob-stream 0.14.1.** Outages no longer blank book columns with hindsight
+  (only once a silence has lasted a minute); new column `book_age_s`; days join up exactly at midnight (late trades,
+  order flow after the last second, healing that ends early in the day); no order flow is counted against a book that lost
+  a message; Bybit perpetuals' liquidations count as known while funding or open interest is arriving. The columns shared
+  with the MAIC study on Binance, Bybit and OKX spot are unchanged.
 
 ## How it was checked
 

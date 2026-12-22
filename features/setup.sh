@@ -5,14 +5,45 @@
 #   bash ~/ops/features/setup.sh --on      also switch the nightly timer on
 #   bash ~/ops/features/setup.sh --off     switch it off
 #   bash ~/ops/features/setup.sh --old-on  also build the old days, in the background (--old-off: stop)
+#   bash ~/ops/features/setup.sh --rebuild-on 2026-12-23 [2026-12-07]
+#                                           rebuild and republish every day before the first date (and
+#                                           from the second, if given), in the background, after a
+#                                           package change (--rebuild-off: stop)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
-PKG_VERSION=0.12.1
+PKG_VERSION=0.14.1
 
 if [ "${1:-}" = "--off" ]; then sudo systemctl disable --now lob-features.timer; echo "nightly features: off"; exit 0; fi
 
 if [ "${1:-}" = "--old-off" ]; then sudo systemctl disable --now lob-features-old.service; echo "old days: stopped (what is done stays done)"; exit 0; fi
+
+if [ "${1:-}" = "--rebuild-off" ]; then sudo systemctl disable --now lob-features-rebuild.service; echo "rebuild: stopped (what is done stays done)"; exit 0; fi
+UNTIL=""
+if [ "${1:-}" = "--rebuild-on" ]; then
+  UNTIL="${2:-}"
+  [[ "$UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "--rebuild-on needs the first day NOT to rebuild, e.g. 2026-12-23"; exit 1; }
+  SINCE="${3:-}"
+  [ -z "$SINCE" ] || [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "the second date (first day to rebuild) must look like 2026-12-07"; exit 1; }
+  # real calendar dates, read the way old_days.py reads them, and in order
+  python3 - "$UNTIL" "$SINCE" <<'PY' || exit 1
+import sys
+from datetime import date
+try:
+    until = date.fromisoformat(sys.argv[1])
+    since = date.fromisoformat(sys.argv[2]) if sys.argv[2] else None
+except ValueError as e:
+    sys.exit(f"not a real date: {e}")
+if since and since >= until:
+    sys.exit("the first day to rebuild must be before the first day NOT rebuilt")
+PY
+  # a rebuild already running keeps the dates it was started with: refuse to change them under it
+  WANT="old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}"
+  if systemctl is-active -q lob-features-rebuild.service \
+     && ! systemctl cat lob-features-rebuild.service 2>/dev/null | grep -q -- "${WANT}\$"; then
+    echo "a rebuild is running with other dates: stop it first (--rebuild-off)"; exit 1
+  fi
+fi
 
 mkdir -p "$APP"
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
@@ -81,7 +112,42 @@ OOMScoreAdjust=950
 [Install]
 WantedBy=multi-user.target
 UNIT
+if [ -n "$UNTIL" ]; then
+sudo tee /etc/systemd/system/lob-features-rebuild.service >/dev/null <<UNIT
+[Unit]
+Description=Rebuild and republish the features of every day before $UNTIL${SINCE:+ from $SINCE} (pauses for the nightly jobs)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1d
+StartLimitBurst=6
+
+[Service]
+Type=exec
+User=$(id -un)
+WorkingDirectory=$APP
+ExecStart=$APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=1h
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=100%
+MemoryMax=4G
+MemorySwapMax=0
+OOMPolicy=continue
+OOMScoreAdjust=950
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+fi
 sudo systemctl daemon-reload
+if [ -n "$UNTIL" ]; then
+  [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
+  if systemctl is-active -q lob-features-old.service; then echo "the old-days job is still running: stop it first (--old-off)"; exit 1; fi
+  sudo systemctl enable -q --now lob-features-rebuild.service
+fi
 if [ "${1:-}" = "--on" ] || [ "${1:-}" = "--old-on" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
   if [ "$1" = "--on" ]; then sudo systemctl enable -q --now lob-features.timer; fi
@@ -89,3 +155,4 @@ if [ "${1:-}" = "--on" ] || [ "${1:-}" = "--old-on" ]; then
 fi
 echo "features job installed; nightly timer: $(systemctl is-enabled -q lob-features.timer 2>/dev/null && echo on || echo off)"
 echo "old days: $(systemctl is-active lob-features-old.service 2>/dev/null || true)"
+echo "rebuild: $(systemctl is-active lob-features-rebuild.service 2>/dev/null || true)"

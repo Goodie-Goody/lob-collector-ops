@@ -17,6 +17,14 @@ from the book of the day before.
   old_days.py --plan              show what would be done; download and upload nothing
   old_days.py --check 2026-12-16  build one day from Hugging Face and compare it with the
                                   nightly job's own files; upload nothing
+  old_days.py --compare 2026-12-16
+                                  build one day with the installed package and say, column by
+                                  column, how it differs from what is published; upload nothing
+  old_days.py --rebuild --until 2026-12-23 [--since 2026-12-07]
+                                  build and publish again every day before --until (and from
+                                  --since, if given) after a package change, replacing the
+                                  published files; its own record, so it can be stopped and
+                                  started again
 """
 import argparse
 import hashlib
@@ -29,9 +37,28 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
-CHECK = "--check" in sys.argv
+
+
+def _parser():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 allow_abbrev=False)
+    ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--check", type=date.fromisoformat, metavar="DAY")
+    ap.add_argument("--compare", type=date.fromisoformat, metavar="DAY")
+    ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument("--until", type=date.fromisoformat, metavar="DAY", help="with --rebuild: first day NOT rebuilt")
+    ap.add_argument("--since", type=date.fromisoformat, metavar="DAY", help="with --rebuild: first day rebuilt")
+    ap.add_argument("--series", nargs="+", help="with --check or --compare")
+    return ap
+
+
+# The mode decides the work folder, so it is read (by argparse, the same way main() reads
+# it) before anything else: a folder is wiped at the start of --check and --compare.
+ARGS = _parser().parse_args() if __name__ == "__main__" else argparse.Namespace(
+    plan=False, check=None, compare=None, rebuild=False, until=None, since=None, series=None)
 NIGHTLY = Path(os.environ.get("FEATURES_DIR", Path.home() / "features"))
-OLD = NIGHTLY / ("old_check" if CHECK else "old")       # its own work folder and record of days done
+# each mode has its own work folder and record of days done
+OLD = NIGHTLY / ("old_check" if ARGS.check else "compare" if ARGS.compare else "rebuild" if ARGS.rebuild else "old")
 DOWN = OLD / "download"
 os.environ["FEATURES_DIR"], os.environ["FEATURES_SRC"] = str(OLD), str(DOWN / "v2")
 sys.path.insert(0, str(APP))
@@ -85,10 +112,11 @@ def buildable(files, day):
     return sorted(s, key=lambda x: (FEATURE_VENUES.index(x.partition(".")[0]), x))
 
 
-def old_days(files):
-    """Every buildable day before the nightly job began, newest stretch first."""
+def old_days(files, until=None, since=None):
+    """Every buildable day before the nightly job began (or from ``since`` to before
+    ``until``), newest stretch first."""
     stretches = []
-    for d in sorted(d for d in files if d < fd.START_DAY and buildable(files, d)):
+    for d in sorted(d for d in files if (since or date.min) <= d < (until or fd.START_DAY) and buildable(files, d)):
         if stretches and d - stretches[-1][-1] == timedelta(days=1):
             stretches[-1].append(d)
         else:
@@ -153,18 +181,59 @@ def fetch(files, sid, day):
         retry(f[0], lambda f=f: one(*f))
 
 
-def run_all(files, send):
+def package_version():
+    from importlib.metadata import version
+    return version("crypto-lob-stream")
+
+
+def done_already(st, day, rebuild):
+    """A rebuilt day counts as done only if this package version built it: the next
+    package change rebuilds it again (a restart of the same rebuild still resumes)."""
+    entry = st["done"].get(str(day))
+    return entry is not None and (not rebuild or entry.get("package") == package_version())
+
+
+def fresh_work_for(version):
+    """Work left by a rebuild under another package version (series already built for a
+    day that was stopped part way, and the book carried from day to day) is not reused:
+    it would be published as this version's. Clear it, then mark the work as this one's."""
+    mark = fd.WORK / "package"
+    if mark.exists() and mark.read_text().strip() == version:
+        return False
+    had = fd.WORK.exists() and any(p.name != "package" for p in fd.WORK.iterdir())
+    shutil.rmtree(fd.WORK, ignore_errors=True)
+    fd.WORK.mkdir(parents=True)
+    mark.write_text(version)
+    return had
+
+
+def run_all(files, send, until=None, since=None):
+    if until and fresh_work_for(package_version()):
+        fd.log("work from another package version cleared; days stopped part way start again")
     st, told, problems = fd.load_state(), [], []
-    todo = [d for d in old_days(files) if str(d) not in st["done"]]
-    fd.log(f"{len(todo)} old days to do")
+    todo = [d for d in old_days(files, until, since) if not done_already(st, d, bool(until))]
+    skipped = []
+    fd.log(f"{len(todo)} {'days to rebuild' if until else 'old days to do'}")
     for i, day in enumerate(todo):
         t0 = time.time()
         rows = fd.build_day(day, series=buildable(files, day), prepare=lambda s, d: fetch(files, s, d))
+        failed = [r for r in rows if r.get("status") == "error"]
+        if until and failed:
+            # A series that failed to build (killed for memory, say) is not a series that
+            # failed its checks: keep the day as published, and try it again later.
+            fd.log(f"{day}: {len(failed)} series failed to build; the day is left as published and tried again")
+            problems += [f"   NOT REBUILT {day}: {r['series']} failed ({r.get('detail')})" for r in failed]
+            skipped.append(day)
+            fd.cleanup(day)
+            continue
         good = [r for r in rows if r.get("published")]
         made = fd.stage(day, rows)                   # a day with no good series still gets its quality file
         wait_turn()
         size = retry(f"upload of {day}", lambda: fd.upload(day, made))
-        st["done"][str(day)] = {"series": len(good), "bytes": size,
+        if until:
+            gone = retry(f"clean-up of {day}", lambda: withdraw_stale(day, made))
+            problems += [f"   WITHDRAWN {day} {g} (published before, not passed now)" for g in gone]
+        st["done"][str(day)] = {"series": len(good), "bytes": size, "package": package_version(),
                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         fd.save_state(st)
         shutil.rmtree(fd.STAGE, ignore_errors=True)
@@ -178,8 +247,28 @@ def run_all(files, send):
             send(f"old features: {left} days left" if left else "old features: ALL DONE", "\n".join(told + problems))
             told, problems = [], []
     shutil.rmtree(DOWN, ignore_errors=True)
+    if skipped:
+        if problems:
+            send("features rebuild: some days left as they were", "\n".join(told + problems))
+        raise RuntimeError(f"{len(skipped)} days not rebuilt ({', '.join(map(str, skipped))}); trying again later")
     if todo:
         shutil.rmtree(fd.WORK, ignore_errors=True)   # everything is published; only the record of days stays
+
+
+def withdraw_stale(day, made):
+    """After a rebuild: take down a day's series files that the rebuild did not publish
+    (the new build judged their book unusable), so no file from the old build is left."""
+    from huggingface_hub import HfApi
+    api = HfApi(token=fd.TOKEN.read_text().strip())
+    now = {p.relative_to(fd.STAGE).as_posix() for p in made}
+    stale = [e.path for kind in ("spot", "perpetuals")
+             for e in retry(f"list of {kind}", lambda kind=kind: list(api.list_repo_tree(
+                 fd.REPO, path_in_repo=kind, recursive=True, repo_type="dataset")))
+             if e.path.endswith(f"/{day}.parquet") and e.path not in now]
+    if stale:
+        api.delete_files(repo_id=fd.REPO, delete_patterns=stale, repo_type="dataset",
+                         commit_message=f"{day}: withdraw {len(stale)} series the rebuild did not pass")
+    return stale
 
 
 def check(files, day, series):
@@ -208,6 +297,52 @@ def check(files, day, series):
     return worst
 
 
+def compare(files, day, series):
+    """How a day built with the installed package differs from the published one, column
+    by column: share of minutes changed, newly empty or newly filled, largest change."""
+    import polars as pl
+    from huggingface_hub import hf_hub_download
+    shutil.rmtree(OLD, ignore_errors=True)
+    fd.WORK.mkdir(parents=True)
+    pub = OLD / "published"
+    for sid in series:
+        venue, symbol = sid.split(".", 1)
+        kind = "perpetuals" if venue in fd.SCHEMA["perpetual_exchanges"] else "spot"
+        rel = f"{kind}/{venue}/{symbol.replace('-', '').replace('/', '')}/{day}.parquet"
+        try:
+            theirs = Path(hf_hub_download(fd.REPO, rel, repo_type="dataset", local_dir=pub, token=False))
+        except Exception as e:  # noqa: BLE001 - not published that day
+            print(f"{sid}: nothing published for {day} ({type(e).__name__}); skipped", flush=True)
+            continue
+        fetch(files, sid, day)
+        r = fd.run_series(sid, day)
+        if r["status"] != "ok":
+            print(f"{sid}: FAILED {r.get('detail')}", flush=True)
+            continue
+        a, b = pl.read_parquet(fd.paths(sid, day)["features"]), pl.read_parquet(theirs)
+        print(f"\n{sid} ({a.width} columns now, {b.width} published)", flush=True)
+        new = [c for c in a.columns if c not in b.columns]
+        gone = [c for c in b.columns if c not in a.columns]
+        if new or gone:
+            print(f"  new columns: {new or '-'}; columns gone: {gone or '-'}")
+        for c in [c for c in b.columns if c in a.columns]:
+            x, y = a[c], b[c]
+            filled, emptied = int((x.is_not_null() & y.is_null()).sum()), int((x.is_null() & y.is_not_null()).sum())
+            both = x.is_not_null() & y.is_not_null()
+            if x.dtype.is_numeric() and y.dtype.is_numeric():
+                d = (x.cast(pl.Float64) - y.cast(pl.Float64)).abs()
+                tol = 1e-9 * y.cast(pl.Float64).abs().clip(1e-6)
+                changed = int((both & (d > tol)).sum())
+                big = d.filter(both).max() if changed else 0
+            else:
+                changed, big = int((both & (x != y)).sum()), None
+            if filled or emptied or changed:
+                print(f"  {c:<34} changed {changed:>4}  filled {filled:>4}  emptied {emptied:>4}"
+                      + (f"  largest change {big:.6g}" if isinstance(big, float) and changed else ""), flush=True)
+    shutil.rmtree(OLD, ignore_errors=True)
+    return 0
+
+
 def _same(x, y):
     if x.len() != y.len() or (x.is_null() != y.is_null()).any():
         return False
@@ -217,30 +352,34 @@ def _same(x, y):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--plan", action="store_true")
-    ap.add_argument("--check", type=date.fromisoformat, metavar="DAY")
-    ap.add_argument("--series", nargs="+", default=CHECK_SERIES, help="with --check")
-    a = ap.parse_args()
+    a = ARGS
+    a.series = a.series or CHECK_SERIES
+    if a.rebuild and not a.until:
+        _parser().error("--rebuild needs --until (the first day the nightly job builds with the new package)")
+    if a.rebuild and a.since and a.since >= a.until:
+        _parser().error("--since must be before --until")
     if a.check:
         sys.exit(check(listing(), a.check, a.series))
+    if a.compare:
+        sys.exit(compare(listing(), a.compare, a.series))
     if a.plan:
         files, total = listing(), 0
-        done = fd.load_state()["done"]
-        for d in old_days(files):
+        st = fd.load_state()
+        for d in old_days(files, *((a.until, a.since) if a.rebuild else (None, None))):
             s = buildable(files, d)
             gb = sum(f[1] for x in s for f in files[d][x].values()) / 1e9
-            total += 0 if str(d) in done else gb
-            print(f"{d}  {len(s):>2} series  {gb:5.2f} GB" + ("  done" if str(d) in done else ""))
-        print(f"{len(old_days(files))} days, {total:.0f} GB still to read")
+            done = done_already(st, d, a.rebuild)
+            total += 0 if done else gb
+            print(f"{d}  {len(s):>2} series  {gb:5.2f} GB" + ("  done" if done else ""))
+        print(f"{len(old_days(files, *((a.until, a.since) if a.rebuild else (None, None))))} days, {total:.0f} GB still to read")
         return
     fd.WORK.mkdir(parents=True, exist_ok=True)
     send = fd.collector_module("notify").send
     try:
-        run_all(listing(), send)
+        run_all(listing(), send, *((a.until, a.since) if a.rebuild else (None, None)))
     except Exception as e:
         fd.log(f"FAILED: {type(e).__name__}: {e}")
-        send("PROBLEM: old features stopped", f"{type(e).__name__}: {e}\nIt tries again in an hour; nothing is lost.")
+        send("PROBLEM: " + ("features rebuild" if a.rebuild else "old features") + " stopped", f"{type(e).__name__}: {e}\nIt tries again in an hour; nothing is lost.")
         raise
 
 
