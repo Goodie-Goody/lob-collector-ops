@@ -8,7 +8,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
-PKG_VERSION=0.12.1
+PKG_VERSION=0.14.1
 
 if [ "${1:-}" = "--off" ]; then sudo systemctl disable --now lob-features.timer; echo "nightly features: off"; exit 0; fi
 

@@ -7,7 +7,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR=/home/ubuntu
 APP=$HOME_DIR/collector
-PKG_VERSION=0.14.0
+PKG_VERSION=0.14.1
 
 echo "== 1/6 System: UTC clock, packages, journal cap"
 sudo timedatectl set-timezone UTC
