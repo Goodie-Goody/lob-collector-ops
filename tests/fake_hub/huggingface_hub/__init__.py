@@ -44,6 +44,11 @@ class HfApi:
             if damage:
                 dest.write_bytes(b"x" * dest.stat().st_size)
 
+    def delete_files(self, repo_id, delete_patterns, repo_type, commit_message):
+        assert repo_id == FEATURES and self.token == "hf_fake", "jobs write to the features dataset only"
+        for name in delete_patterns:
+            (_root(repo_id) / name).unlink()
+
     def get_paths_info(self, repo, paths, repo_type):
         return [_entry(_root(repo), _root(repo) / p) for p in paths if (_root(repo) / p).exists()]
 

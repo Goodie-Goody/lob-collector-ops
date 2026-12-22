@@ -38,3 +38,38 @@ def test_carries_on_after_a_crash_and_a_damaged_download(world):
 def test_leaves_nothing_behind(world):
     assert [p.name for p in (world.features / "old").iterdir()] == ["state.json"]
     assert digest(world.collector / "data") == world.before
+
+
+def test_compare_names_the_columns_that_changed(world):
+    f = world.file("binance.BTCUSDT", DAYS[2])
+    keep = f.read_bytes()
+    try:
+        pl.read_parquet(f).with_columns(pl.col("close") * 2).write_parquet(f)   # as if built differently
+        r = world.run("old_days.py", "--compare", str(DAYS[2]), "--series", *SERIES)
+    finally:
+        f.write_bytes(keep)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("columns now") == len(SERIES)
+    lines = [x for x in r.stdout.splitlines() if "changed" in x]
+    assert len(lines) == 1 and lines[0].split()[0] == "close", r.stdout
+    assert not (world.features / "compare").exists()
+
+
+def test_rebuild_replaces_every_day_and_withdraws_what_no_longer_passes(world):
+    stale = world.published / "spot" / "binance" / "ETHUSDT" / f"{DAYS[0]}.parquet"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_bytes(world.file("binance.BTCUSDT", DAYS[0]).read_bytes())    # left from an older build
+    spoilt = world.file("kraken.BTCUSD", DAYS[1])
+    pl.read_parquet(spoilt).head(5).write_parquet(spoilt)
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not stale.exists() and "WITHDRAWN" in r.stdout
+    assert pl.read_parquet(spoilt).height == 1440
+    done = json.loads((world.features / "rebuild" / "state.json").read_text())["done"]
+    assert sorted(done) == [str(DAYS[0]), str(DAYS[1])]
+    assert digest(world.collector / "data") == world.before
+
+
+def test_rebuild_needs_a_last_day(world):
+    r = world.run("old_days.py", "--rebuild")
+    assert r.returncode != 0 and "--until" in r.stderr
