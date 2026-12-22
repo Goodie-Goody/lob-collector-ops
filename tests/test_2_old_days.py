@@ -3,6 +3,7 @@ Runs after test_1, whose files it is compared with."""
 import json
 import os
 import signal
+import sys
 
 import polars as pl
 from conftest import DAYS, SERIES, digest
@@ -107,6 +108,7 @@ def test_a_series_that_fails_to_build_leaves_the_day_as_published(world, monkeyp
     monkeypatch.setenv("FEATURES_DIR", str(tmp_path))
     monkeypatch.setenv("COLLECTOR_DIR", str(world.collector))
     monkeypatch.syspath_prepend(str(world.features))
+    monkeypatch.delitem(sys.modules, "features_daily", raising=False)
     spec = importlib.util.spec_from_file_location("old_days_t", world.features / "old_days.py")
     od = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(od)
@@ -123,3 +125,35 @@ def test_a_series_that_fails_to_build_leaves_the_day_as_published(world, monkeyp
     with pytest.raises(RuntimeError, match="not rebuilt"):
         od.run_all(files, lambda s, b: sent.append(s + b), until=DAYS[2])
     assert calls == [] and "NOT REBUILT" in "".join(sent)
+
+
+def test_work_from_another_package_version_is_not_reused(world, monkeypatch, tmp_path):
+    import importlib.util
+    import pytest
+    monkeypatch.setenv("FEATURES_DIR", str(tmp_path))
+    monkeypatch.setenv("COLLECTOR_DIR", str(world.collector))
+    monkeypatch.syspath_prepend(str(world.features))
+    monkeypatch.delitem(sys.modules, "features_daily", raising=False)   # read the settings above afresh
+    spec = importlib.util.spec_from_file_location("old_days_v", world.features / "old_days.py")
+    od = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(od)
+    partial = od.fd.WORK / "quality" / f"{DAYS[0]}.partial.json"     # a day stopped part way, by 0.0.1
+    partial.parent.mkdir(parents=True)
+    partial.write_text(json.dumps({SERIES[0]: {"status": "ok"}}))
+    (od.fd.WORK / "package").write_text("0.0.1")
+    seen = []
+
+    def build_day(day, **k):
+        seen.append(partial.exists())
+        raise KeyboardInterrupt
+    monkeypatch.setattr(od.fd, "build_day", build_day)
+    files = {DAYS[0]: {sid: {"depth": 1, "trades": 1} for sid in SERIES}}
+    with pytest.raises(KeyboardInterrupt):
+        od.run_all(files, lambda s, b: None, until=DAYS[2])
+    assert seen == [False]                                              # cleared before building
+    assert (od.fd.WORK / "package").read_text() == od.package_version()
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_text("{}")                                            # same version: kept on restart
+    with pytest.raises(KeyboardInterrupt):
+        od.run_all(files, lambda s, b: None, until=DAYS[2])
+    assert seen == [False, True]

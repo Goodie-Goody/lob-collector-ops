@@ -193,7 +193,23 @@ def done_already(st, day, rebuild):
     return entry is not None and (not rebuild or entry.get("package") == package_version())
 
 
+def fresh_work_for(version):
+    """Work left by a rebuild under another package version (series already built for a
+    day that was stopped part way, and the book carried from day to day) is not reused:
+    it would be published as this version's. Clear it, then mark the work as this one's."""
+    mark = fd.WORK / "package"
+    if mark.exists() and mark.read_text().strip() == version:
+        return False
+    had = fd.WORK.exists() and any(p.name != "package" for p in fd.WORK.iterdir())
+    shutil.rmtree(fd.WORK, ignore_errors=True)
+    fd.WORK.mkdir(parents=True)
+    mark.write_text(version)
+    return had
+
+
 def run_all(files, send, until=None, since=None):
+    if until and fresh_work_for(package_version()):
+        fd.log("work from another package version cleared; days stopped part way start again")
     st, told, problems = fd.load_state(), [], []
     todo = [d for d in old_days(files, until, since) if not done_already(st, d, bool(until))]
     skipped = []
