@@ -20,10 +20,11 @@ from the book of the day before.
   old_days.py --compare 2026-12-16
                                   build one day with the installed package and say, column by
                                   column, how it differs from what is published; upload nothing
-  old_days.py --rebuild --until 2026-12-23
-                                  build and publish again every day before --until (after a
-                                  package change), replacing the published files; its own
-                                  record, so it can be stopped and started again
+  old_days.py --rebuild --until 2026-12-23 [--since 2026-12-07]
+                                  build and publish again every day before --until (and from
+                                  --since, if given) after a package change, replacing the
+                                  published files; its own record, so it can be stopped and
+                                  started again
 """
 import argparse
 import hashlib
@@ -95,11 +96,11 @@ def buildable(files, day):
     return sorted(s, key=lambda x: (FEATURE_VENUES.index(x.partition(".")[0]), x))
 
 
-def old_days(files, until=None):
-    """Every buildable day before the nightly job began (or before ``until``), newest
-    stretch first."""
+def old_days(files, until=None, since=None):
+    """Every buildable day before the nightly job began (or from ``since`` to before
+    ``until``), newest stretch first."""
     stretches = []
-    for d in sorted(d for d in files if d < (until or fd.START_DAY) and buildable(files, d)):
+    for d in sorted(d for d in files if (since or date.min) <= d < (until or fd.START_DAY) and buildable(files, d)):
         if stretches and d - stretches[-1][-1] == timedelta(days=1):
             stretches[-1].append(d)
         else:
@@ -164,9 +165,9 @@ def fetch(files, sid, day):
         retry(f[0], lambda f=f: one(*f))
 
 
-def run_all(files, send, until=None):
+def run_all(files, send, until=None, since=None):
     st, told, problems = fd.load_state(), [], []
-    todo = [d for d in old_days(files, until) if str(d) not in st["done"]]
+    todo = [d for d in old_days(files, until, since) if str(d) not in st["done"]]
     fd.log(f"{len(todo)} {'days to rebuild' if until else 'old days to do'}")
     for i, day in enumerate(todo):
         t0 = time.time()
@@ -299,6 +300,7 @@ def main():
     ap.add_argument("--compare", type=date.fromisoformat, metavar="DAY")
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--until", type=date.fromisoformat, metavar="DAY", help="with --rebuild: first day NOT rebuilt")
+    ap.add_argument("--since", type=date.fromisoformat, metavar="DAY", help="with --rebuild: first day rebuilt")
     ap.add_argument("--series", nargs="+", default=CHECK_SERIES, help="with --check or --compare")
     a = ap.parse_args()
     if a.rebuild and not a.until:
@@ -310,17 +312,17 @@ def main():
     if a.plan:
         files, total = listing(), 0
         done = fd.load_state()["done"]
-        for d in old_days(files, a.until if a.rebuild else None):
+        for d in old_days(files, *((a.until, a.since) if a.rebuild else (None, None))):
             s = buildable(files, d)
             gb = sum(f[1] for x in s for f in files[d][x].values()) / 1e9
             total += 0 if str(d) in done else gb
             print(f"{d}  {len(s):>2} series  {gb:5.2f} GB" + ("  done" if str(d) in done else ""))
-        print(f"{len(old_days(files, a.until if a.rebuild else None))} days, {total:.0f} GB still to read")
+        print(f"{len(old_days(files, *((a.until, a.since) if a.rebuild else (None, None))))} days, {total:.0f} GB still to read")
         return
     fd.WORK.mkdir(parents=True, exist_ok=True)
     send = fd.collector_module("notify").send
     try:
-        run_all(listing(), send, a.until if a.rebuild else None)
+        run_all(listing(), send, *((a.until, a.since) if a.rebuild else (None, None)))
     except Exception as e:
         fd.log(f"FAILED: {type(e).__name__}: {e}")
         send("PROBLEM: " + ("features rebuild" if a.rebuild else "old features") + " stopped", f"{type(e).__name__}: {e}\nIt tries again in an hour; nothing is lost.")

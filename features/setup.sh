@@ -5,9 +5,10 @@
 #   bash ~/ops/features/setup.sh --on      also switch the nightly timer on
 #   bash ~/ops/features/setup.sh --off     switch it off
 #   bash ~/ops/features/setup.sh --old-on  also build the old days, in the background (--old-off: stop)
-#   bash ~/ops/features/setup.sh --rebuild-on 2026-12-23
-#                                           rebuild and republish every day before that date, in the
-#                                           background, after a package change (--rebuild-off: stop)
+#   bash ~/ops/features/setup.sh --rebuild-on 2026-12-23 [2026-12-07]
+#                                           rebuild and republish every day before the first date (and
+#                                           from the second, if given), in the background, after a
+#                                           package change (--rebuild-off: stop)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
@@ -22,6 +23,8 @@ UNTIL=""
 if [ "${1:-}" = "--rebuild-on" ]; then
   UNTIL="${2:-}"
   [[ "$UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "--rebuild-on needs the first day NOT to rebuild, e.g. 2026-12-23"; exit 1; }
+  SINCE="${3:-}"
+  [ -z "$SINCE" ] || [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "the second date (first day to rebuild) must look like 2026-12-07"; exit 1; }
 fi
 
 mkdir -p "$APP"
@@ -94,7 +97,7 @@ UNIT
 if [ -n "$UNTIL" ]; then
 sudo tee /etc/systemd/system/lob-features-rebuild.service >/dev/null <<UNIT
 [Unit]
-Description=Rebuild and republish the features of every day before $UNTIL (pauses for the nightly jobs)
+Description=Rebuild and republish the features of every day before $UNTIL${SINCE:+ from $SINCE} (pauses for the nightly jobs)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=1d
@@ -104,7 +107,7 @@ StartLimitBurst=6
 Type=exec
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL
+ExecStart=$APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h

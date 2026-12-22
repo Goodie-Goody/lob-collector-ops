@@ -73,3 +73,8 @@ def test_rebuild_replaces_every_day_and_withdraws_what_no_longer_passes(world):
 def test_rebuild_needs_a_last_day(world):
     r = world.run("old_days.py", "--rebuild")
     assert r.returncode != 0 and "--until" in r.stderr
+
+
+def test_rebuild_can_start_from_a_day(world):
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--since", str(DAYS[1]), "--plan")
+    assert r.returncode == 0 and str(DAYS[0]) not in r.stdout and str(DAYS[1]) in r.stdout, r.stdout + r.stderr
