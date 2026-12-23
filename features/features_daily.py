@@ -123,6 +123,8 @@ def build_one(sid, day):
         for p in now.values():
             p.unlink(missing_ok=True)
     row.update({k: stats[k] for k in ("contract_size", "not_trades_dropped", "repeated_trades_dropped") if k in stats})
+    if r["status"] != "ok":
+        return row               # keep yesterday's hours: a retry of this day must carry on from them
     # tomorrow needs today's trades, futures tables and last hour of book; drop the rest
     for d in (dirs["orderbook"], dirs["trades"]):
         for x in d.iterdir() if d.is_dir() else ():

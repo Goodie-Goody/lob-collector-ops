@@ -75,3 +75,20 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
                        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
     assert r.returncode != 0 and why in r.stdout + r.stderr
     assert list(tmp_path.iterdir()) == []                              # nothing made
+
+
+@pytest.mark.parametrize("args", [[], ["--old-on"], ["--rebuild-on", "2026-12-23"], ["--on"]])
+@pytest.mark.parametrize("state", ["active", "activating"])
+def test_setup_changes_nothing_under_a_features_job_that_is_running(tmp_path, args, state):
+    """Not even a job waiting to restart: its package and scripts would change under it."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "systemctl").write_text(
+        f'#!/bin/sh\ncase "$*" in *lob-features-rebuild*) echo {state};; *) echo inactive;; esac\n')
+    (bin_ / "systemctl").chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    r = subprocess.run(["bash", str(OPS / "features" / "setup.sh"), *args],
+                       env={"HOME": str(home), "PATH": f"{bin_}:/usr/bin:/bin"}, capture_output=True, text=True)
+    assert r.returncode != 0 and "stop it first" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert list(home.iterdir()) == []                                  # nothing installed or copied

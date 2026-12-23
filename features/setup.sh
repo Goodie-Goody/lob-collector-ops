@@ -7,8 +7,10 @@
 #   bash ~/ops/features/setup.sh --old-on  also build the old days, in the background (--old-off: stop)
 #   bash ~/ops/features/setup.sh --rebuild-on 2026-12-23 [2026-12-07]
 #                                           rebuild and republish every day before the first date (and
-#                                           from the second, if given), in the background, after a
-#                                           package change (--rebuild-off: stop)
+#                                           from the second, if given: the first day of a stretch of
+#                                           recording), in the background, after a package change
+#                                           (--rebuild-off: stop)
+# Nothing is installed while a features job is running or waiting to restart: stop it first.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
@@ -37,13 +39,19 @@ except ValueError as e:
 if since and since >= until:
     sys.exit("the first day to rebuild must be before the first day NOT rebuilt")
 PY
-  # a rebuild already running keeps the dates it was started with: refuse to change them under it
-  WANT="old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}"
-  if systemctl is-active -q lob-features-rebuild.service \
-     && ! systemctl cat lob-features-rebuild.service 2>/dev/null | grep -q -- "${WANT}\$"; then
-    echo "a rebuild is running with other dates: stop it first (--rebuild-off)"; exit 1
-  fi
 fi
+
+# Nothing is installed or copied under a features job that is running, or waiting to start
+# again after a failure (systemd's "activating"): its package and scripts would change under it.
+for unit in lob-features lob-features-old lob-features-rebuild; do
+  state=$(systemctl show -p ActiveState --value "$unit.service" 2>/dev/null || true)
+  case "$state" in
+    active|activating|deactivating|reloading)
+      case "$unit" in lob-features) how="--off, or wait for tonight's run to end";; lob-features-old) how="--old-off";; *) how="--rebuild-off";; esac
+      echo "$unit.service is $state: stop it first ($how), so its package and scripts don't change under it"
+      exit 1;;
+  esac
+done
 
 mkdir -p "$APP"
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
@@ -145,7 +153,6 @@ fi
 sudo systemctl daemon-reload
 if [ -n "$UNTIL" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
-  if systemctl is-active -q lob-features-old.service; then echo "the old-days job is still running: stop it first (--old-off)"; exit 1; fi
   sudo systemctl enable -q --now lob-features-rebuild.service
 fi
 if [ "${1:-}" = "--on" ] || [ "${1:-}" = "--old-on" ]; then

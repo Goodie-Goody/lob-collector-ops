@@ -60,6 +60,8 @@ class HfApi:
 
 def hf_hub_download(repo, path, repo_type, local_dir, token):
     assert token is False, "public files are read without a token"
+    if not (_root(repo) / path).exists():                  # as the real hub says it
+        raise type("EntryNotFoundError", (Exception,), {})(f"{path} not in {repo}")
     dest = Path(local_dir) / path
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(_root(repo) / path, dest)

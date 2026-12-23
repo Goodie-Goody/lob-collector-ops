@@ -76,9 +76,13 @@ def test_rebuild_needs_a_last_day(world):
     assert r.returncode != 0 and "--until" in r.stderr
 
 
-def test_rebuild_can_start_from_a_day(world):
+def test_rebuild_starts_only_where_a_stretch_starts(world):
+    """A day inside a stretch carries on from the book of the day before: rebuilt alone, it
+    would have no book and the published files would be withdrawn."""
     r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--since", str(DAYS[1]), "--plan")
-    assert r.returncode == 0 and str(DAYS[0]) not in r.stdout and str(DAYS[1]) in r.stdout, r.stdout + r.stderr
+    assert r.returncode != 0 and str(DAYS[0]) in r.stderr, r.stdout + r.stderr       # names where it can start
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--since", str(DAYS[0]), "--plan")
+    assert r.returncode == 0 and str(DAYS[0]) in r.stdout, r.stdout + r.stderr
 
 
 def test_a_mode_written_with_an_equals_sign_still_gets_its_own_folder(world):
@@ -151,9 +155,121 @@ def test_work_from_another_package_version_is_not_reused(world, monkeypatch, tmp
     with pytest.raises(KeyboardInterrupt):
         od.run_all(files, lambda s, b: None, until=DAYS[2])
     assert seen == [False]                                              # cleared before building
-    assert (od.fd.WORK / "package").read_text() == od.package_version()
+    assert (od.fd.WORK / "package").read_text() == od.work_key(DAYS[2], None)
     partial.parent.mkdir(parents=True, exist_ok=True)
     partial.write_text("{}")                                            # same version: kept on restart
     with pytest.raises(KeyboardInterrupt):
         od.run_all(files, lambda s, b: None, until=DAYS[2])
     assert seen == [False, True]
+
+
+def _old_days(world, monkeypatch, tmp_path, name):
+    import importlib.util
+    monkeypatch.setenv("FEATURES_DIR", str(tmp_path))
+    monkeypatch.setenv("COLLECTOR_DIR", str(world.collector))
+    monkeypatch.syspath_prepend(str(world.features))
+    monkeypatch.delitem(sys.modules, "features_daily", raising=False)
+    spec = importlib.util.spec_from_file_location(name, world.features / "old_days.py")
+    od = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(od)
+    monkeypatch.setattr(od, "wait_turn", lambda: None)
+    return od
+
+
+def test_a_failed_series_stops_the_rebuild_before_the_next_day(world, monkeypatch, tmp_path):
+    """The next day carries on from the failed one: built without it, its good files could
+    be withdrawn. Stop, keep the day's work, and build the same day again on the retry."""
+    import pytest
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_stop")
+    built, cleaned, sent = [], [], []
+
+    def build_day(day, **k):
+        built.append(day)
+        return [{"series": SERIES[0], "status": "error", "published": False, "detail": "killed (out of memory?)"}]
+    monkeypatch.setattr(od.fd, "build_day", build_day)
+    monkeypatch.setattr(od.fd, "cleanup", lambda day: cleaned.append(day))
+    files = {d: {sid: {"depth": 1, "trades": 1} for sid in SERIES} for d in DAYS[:2]}
+    with pytest.raises(RuntimeError, match="not rebuilt"):
+        od.run_all(files, lambda s, b: sent.append(s + b), until=DAYS[2])
+    assert built == [DAYS[0]] and cleaned == []
+    assert "ALL DONE" not in "".join(sent) and "NOT REBUILT" in "".join(sent)
+
+
+def test_a_series_that_fails_to_build_keeps_the_day_before_for_the_retry(world, monkeypatch, tmp_path):
+    import crypto_lob_stream.export as ex
+    import crypto_lob_stream.features as feats
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_keep")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    before, dirs = fd.paths(sid, DAYS[0]), fd.raw_dirs(sid)
+    for p in (before["book_state"], before["extra_state"]):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    (dirs["trades"] / str(DAYS[0])).mkdir(parents=True)
+    (dirs["orderbook"] / str(DAYS[0])).mkdir(parents=True)
+    (dirs["orderbook"] / str(DAYS[0]) / "23.parquet").write_bytes(b"x")
+    monkeypatch.setattr(ex, "export_series", lambda *a, **k: {})
+    monkeypatch.setattr(feats, "_run_series", lambda jobs: [{"status": "error", "detail": "boom", "seconds": 1}])
+    row = fd.build_one(sid, day)
+    assert row["status"] == "error"
+    assert (dirs["trades"] / str(DAYS[0])).is_dir() and fd.chained(sid, day)      # the retry can carry on
+
+
+def test_the_old_days_job_does_not_continue_across_a_package_change(world, monkeypatch, tmp_path):
+    import pytest
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_old")
+    (od.fd.WORK / "quality").mkdir(parents=True, exist_ok=True)
+    (od.fd.WORK / "quality" / f"{DAYS[0]}.partial.json").write_text("{}")      # a day stopped part way
+    (od.fd.WORK / "package").write_text("0.0.1 old")
+    monkeypatch.setattr(od.fd, "build_day", lambda day, **k: pytest.fail("built across a package change"))
+    files = {DAYS[0]: {sid: {"depth": 1, "trades": 1} for sid in SERIES}}
+    with pytest.raises(RuntimeError, match="--rebuild"):
+        od.run_all(files, lambda s, b: None)
+
+
+def test_work_from_a_rebuild_with_other_dates_is_not_reused(world, monkeypatch, tmp_path):
+    import pytest
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_dates")
+    partial = od.fd.WORK / "quality" / f"{DAYS[0]}.partial.json"
+    partial.parent.mkdir(parents=True)
+    partial.write_text(json.dumps({SERIES[0]: {"status": "ok"}}))
+    (od.fd.WORK / "package").write_text(od.work_key(DAYS[2], None))   # same package, no --since
+    seen = []
+
+    def build_day(day, **k):
+        seen.append(partial.exists())
+        raise KeyboardInterrupt
+    monkeypatch.setattr(od.fd, "build_day", build_day)
+    files = {DAYS[0]: {sid: {"depth": 1, "trades": 1} for sid in SERIES}}
+    with pytest.raises(KeyboardInterrupt):
+        od.run_all(files, lambda s, b: None, until=DAYS[2], since=DAYS[0])
+    assert seen == [False]
+
+
+def test_compare_refuses_a_day_the_published_build_carried_on_into(world):
+    """15 Dec was rebuilt carrying on from 14 Dec; built alone it would look emptied."""
+    r = world.run("old_days.py", "--compare", str(DAYS[1]), "--series", SERIES[0])
+    assert r.returncode != 0 and "day before" in r.stdout, r.stdout + r.stderr
+    assert "emptied" not in r.stdout
+
+
+def test_compare_takes_a_series_written_the_exchanges_way_and_a_short_published_file(world):
+    f = world.file("kraken.BTCUSD", DAYS[2])
+    keep = f.read_bytes()
+    try:
+        pl.read_parquet(f).head(5).write_parquet(f)                    # a damaged published file
+        r = world.run("old_days.py", "--compare", str(DAYS[2]), "--series", "kraken.BTC/USD")
+    finally:
+        f.write_bytes(keep)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "kraken.BTCUSD" in r.stdout and "5 minutes" in r.stdout and "Panic" not in r.stdout + r.stderr
+
+
+def test_compare_says_a_network_error_is_a_failure_not_nothing_published(world, monkeypatch, tmp_path):
+    import huggingface_hub
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_net")
+
+    def down(*a, **k):
+        raise ConnectionError("no network")
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", down)
+    monkeypatch.setattr(od.time, "sleep", lambda s: None)
+    assert od.compare({}, DAYS[2], [SERIES[0]]) == 1
