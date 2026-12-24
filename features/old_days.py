@@ -207,9 +207,11 @@ def package_version():
     return version("crypto-lob-stream")
 
 
-def work_key(until, since):
-    """What the work folder was made for: the package, and for a rebuild its dates."""
-    return f"{package_version()} until={until} since={since}" if until else f"{package_version()} old"
+def work_key(rebuild):
+    """What the work folder was made for: the package, and the job. Not a rebuild's dates:
+    --since always starts a stretch, so work under the same package is good whatever the
+    dates, and clearing it would leave a stopped day without the book of the day before."""
+    return f"{package_version()} {'rebuild' if rebuild else 'old'}"
 
 
 def done_already(st, day, rebuild):
@@ -220,9 +222,9 @@ def done_already(st, day, rebuild):
 
 
 def fresh_work_for(key, rebuild=True):
-    """Work left under another package version, or by a rebuild with other dates (series
-    already built for a day stopped part way, and the book carried from day to day), is not
-    reused: it would be published as this run's. A rebuild clears it and starts the day
+    """Work left under another package version (series already built for a day stopped part
+    way, and the book carried from day to day) is not reused: it would be published as this
+    version's. A rebuild clears it and starts the day
     again; the old-days job refuses, as its finished days can't be built again by it."""
     mark = fd.WORK / "package"
     if mark.exists() and mark.read_text().strip() == key:
@@ -240,8 +242,8 @@ def fresh_work_for(key, rebuild=True):
 
 def run_all(files, send, until=None, since=None):
     check_since(files, since)
-    if fresh_work_for(work_key(until, since), rebuild=bool(until)):
-        fd.log("work from another package version or other dates cleared; days stopped part way start again")
+    if fresh_work_for(work_key(bool(until)), rebuild=bool(until)):
+        fd.log("work from another package version cleared; days stopped part way start again")
     st, told, problems = fd.load_state(), [], []
     todo = [d for d in old_days(files, until, since) if not done_already(st, d, bool(until))]
     fd.log(f"{len(todo)} {'days to rebuild' if until else 'old days to do'}")

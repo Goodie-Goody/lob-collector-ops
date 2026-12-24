@@ -77,18 +77,48 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
     assert list(tmp_path.iterdir()) == []                              # nothing made
 
 
-@pytest.mark.parametrize("args", [[], ["--old-on"], ["--rebuild-on", "2026-12-23"], ["--on"]])
-@pytest.mark.parametrize("state", ["active", "activating"])
-def test_setup_changes_nothing_under_a_features_job_that_is_running(tmp_path, args, state):
-    """Not even a job waiting to restart: its package and scripts would change under it."""
+def _setup_with_stubs(tmp_path, busy, timer="inactive", args=()):
+    """setup.sh against stand-ins: systemctl answers as told, sudo runs only systemctl, and
+    anything that would install (a venv, pip, a write under /etc) fails at once, offline."""
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    (bin_ / "systemctl").write_text(
-        f'#!/bin/sh\ncase "$*" in *lob-features-rebuild*) echo {state};; *) echo inactive;; esac\n')
-    (bin_ / "systemctl").chmod(0o755)
+    log = tmp_path / "calls"
+
+    def stub(name, body):
+        (bin_ / name).write_text("#!/bin/sh\n" + body)
+        (bin_ / name).chmod(0o755)
+    stub("systemctl", f'echo "systemctl $*" >> {log}\ncase "$*" in '
+                      f'"is-active lob-features.timer") echo {timer};; *{busy or "nothing-busy"}*) echo active;; '
+                      f'show*) echo inactive;; esac\n')
+    stub("sudo", f'case "$1" in systemctl) shift; exec {bin_}/systemctl "$@" ;; esac\n'
+                 f'shift; echo "sudo $*" >> {log}; exit 98\n')
+    py = sys.executable
+    stub("python3", f'[ "$1" = - ] && exec {py} "$@"\necho "python3 $*" >> {log}; exit 97\n')
     home = tmp_path / "home"
     home.mkdir()
     r = subprocess.run(["bash", str(OPS / "features" / "setup.sh"), *args],
                        env={"HOME": str(home), "PATH": f"{bin_}:/usr/bin:/bin"}, capture_output=True, text=True)
+    return r, (log.read_text().splitlines() if log.exists() else []), home
+
+
+@pytest.mark.parametrize("args", [[], ["--old-on"], ["--rebuild-on", "2026-12-23"], ["--on"]])
+@pytest.mark.parametrize("busy", ["lob-features-rebuild", "lob-features-old", "lob-features.service"])
+def test_setup_changes_nothing_under_a_features_job_that_is_running(tmp_path, args, busy):
+    """Not even a job waiting to restart: its package and scripts would change under it."""
+    r, calls, home = _setup_with_stubs(tmp_path, busy, args=args)
     assert r.returncode != 0 and "stop it first" in r.stdout + r.stderr, r.stdout + r.stderr
-    assert list(home.iterdir()) == []                                  # nothing installed or copied
+    assert not any(c.startswith(("python3", "sudo")) for c in calls), calls      # nothing installed or written
+    assert list(home.iterdir()) == []
+
+
+def test_setup_stops_the_nightly_timer_while_it_checks_and_installs(tmp_path):
+    r, calls, _ = _setup_with_stubs(tmp_path, "lob-features-rebuild", timer="active")
+    assert r.returncode != 0
+    stop, start = calls.index("systemctl stop lob-features.timer"), calls.index("systemctl start lob-features.timer")
+    first_check = next(i for i, c in enumerate(calls) if c.startswith("systemctl show"))
+    assert stop < first_check < start                                    # off before the check, back on after
+
+
+def test_a_running_nightly_job_gets_a_command_that_stops_it(tmp_path):
+    r, _, _ = _setup_with_stubs(tmp_path, "lob-features.service")
+    assert "sudo systemctl stop lob-features.service" in r.stdout

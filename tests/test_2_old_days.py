@@ -1,6 +1,7 @@
 """The job for the days before the nightly one, from the raw files on (a fake) Hugging Face.
 Runs after test_1, whose files it is compared with."""
 import json
+from datetime import date
 import os
 import signal
 import sys
@@ -155,7 +156,7 @@ def test_work_from_another_package_version_is_not_reused(world, monkeypatch, tmp
     with pytest.raises(KeyboardInterrupt):
         od.run_all(files, lambda s, b: None, until=DAYS[2])
     assert seen == [False]                                              # cleared before building
-    assert (od.fd.WORK / "package").read_text() == od.work_key(DAYS[2], None)
+    assert (od.fd.WORK / "package").read_text() == od.work_key(rebuild=True)
     partial.parent.mkdir(parents=True, exist_ok=True)
     partial.write_text("{}")                                            # same version: kept on restart
     with pytest.raises(KeyboardInterrupt):
@@ -226,23 +227,26 @@ def test_the_old_days_job_does_not_continue_across_a_package_change(world, monke
         od.run_all(files, lambda s, b: None)
 
 
-def test_work_from_a_rebuild_with_other_dates_is_not_reused(world, monkeypatch, tmp_path):
+def test_restarting_a_rebuild_with_other_dates_keeps_the_book_of_the_day_before(world, monkeypatch, tmp_path):
+    """--since always starts a stretch, so work under the same package is good whatever the
+    dates: clearing it would leave the stopped day with no book, and good files withdrawn."""
     import pytest
     od = _old_days(world, monkeypatch, tmp_path, "old_days_dates")
-    partial = od.fd.WORK / "quality" / f"{DAYS[0]}.partial.json"
-    partial.parent.mkdir(parents=True)
-    partial.write_text(json.dumps({SERIES[0]: {"status": "ok"}}))
-    (od.fd.WORK / "package").write_text(od.work_key(DAYS[2], None))   # same package, no --since
+    book = od.fd.paths(SERIES[0], DAYS[0])["book_state"]                # the stopped day's day before
+    book.parent.mkdir(parents=True)
+    book.write_bytes(b"book")
+    (od.fd.WORK / "package").write_text(od.work_key(rebuild=True))      # same package, stopped part way
     seen = []
 
     def build_day(day, **k):
-        seen.append(partial.exists())
+        seen.append(book.exists())
         raise KeyboardInterrupt
     monkeypatch.setattr(od.fd, "build_day", build_day)
     files = {DAYS[0]: {sid: {"depth": 1, "trades": 1} for sid in SERIES}}
-    with pytest.raises(KeyboardInterrupt):
-        od.run_all(files, lambda s, b: None, until=DAYS[2], since=DAYS[0])
-    assert seen == [False]
+    for until, since in ((DAYS[2], DAYS[0]), (date(2026, 12, 24), None)):    # an added --since, a later --until
+        with pytest.raises(KeyboardInterrupt):
+            od.run_all(files, lambda s, b: None, until=until, since=since)
+    assert seen == [True, True]
 
 
 def test_compare_refuses_a_day_the_published_build_carried_on_into(world):

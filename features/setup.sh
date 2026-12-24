@@ -41,13 +41,19 @@ if since and since >= until:
 PY
 fi
 
+# The nightly timer is held off while this runs, so it can't start the job against a venv and
+# scripts being changed; it is switched back on when this ends, however it ends.
+if [ "$(systemctl is-active lob-features.timer 2>/dev/null || true)" = active ]; then
+  sudo systemctl stop lob-features.timer
+  trap 'sudo systemctl start lob-features.timer' EXIT
+fi
 # Nothing is installed or copied under a features job that is running, or waiting to start
 # again after a failure (systemd's "activating"): its package and scripts would change under it.
 for unit in lob-features lob-features-old lob-features-rebuild; do
   state=$(systemctl show -p ActiveState --value "$unit.service" 2>/dev/null || true)
   case "$state" in
     active|activating|deactivating|reloading)
-      case "$unit" in lob-features) how="--off, or wait for tonight's run to end";; lob-features-old) how="--old-off";; *) how="--rebuild-off";; esac
+      case "$unit" in lob-features) how="sudo systemctl stop lob-features.service, or wait for tonight's run to end";; lob-features-old) how="--old-off";; *) how="--rebuild-off";; esac
       echo "$unit.service is $state: stop it first ($how), so its package and scripts don't change under it"
       exit 1;;
   esac
