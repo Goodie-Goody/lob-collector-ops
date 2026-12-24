@@ -75,3 +75,15 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
                        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
     assert r.returncode != 0 and why in r.stdout + r.stderr
     assert list(tmp_path.iterdir()) == []                              # nothing made
+
+
+def test_the_features_viewer_opens_on_one_full_day():
+    """The viewer shows the default subset's first rows: all of spot starts with the first day
+    recorded, before any book, a page of empty cells. Open on one good day instead."""
+    card = (OPS / "features" / "CARD.md").read_text()
+    head = card.split("---")[1]
+    default = re.search(r"- config_name: (\w+)\n    data_files: \"([^\"]+)\"\n    default: true", head)
+    assert default and default.group(1) == "preview"
+    assert re.fullmatch(r"spot/[a-z_]+/[A-Z]+/\d{4}-\d{2}-\d{2}\.parquet", default.group(2))
+    for name in ("spot", "perpetuals", "quality"):
+        assert f"config_name: {name}" in head
