@@ -125,6 +125,12 @@ def build_one(sid, day):
     row.update({k: stats[k] for k in ("contract_size", "not_trades_dropped", "repeated_trades_dropped") if k in stats})
     if r["status"] != "ok":
         return row               # keep yesterday's hours: a retry of this day must carry on from them
+    # Say it is built before yesterday's hours are deleted below: killed after that, a restart
+    # takes this record instead of building the series again without them.
+    mark = built_mark(sid, day)
+    tmp = mark.with_suffix(".tmp")
+    tmp.write_text(json.dumps(row))
+    tmp.replace(mark)
     # tomorrow needs today's trades, futures tables and last hour of book; drop the rest
     for d in (dirs["orderbook"], dirs["trades"]):
         for x in d.iterdir() if d.is_dir() else ():
@@ -138,6 +144,10 @@ def build_one(sid, day):
             if x.stem != str(day):
                 x.unlink()
     return row
+
+
+def built_mark(sid, day):
+    return paths(sid, day)["features"].with_name(f"{day}.row.json")
 
 
 def finish(sid, day, path):
@@ -218,7 +228,16 @@ def build_day(day, only=None, series=None, prepare=None):
     partial = qdir / f"{day}.partial.json"     # lets an interrupted day continue
     rows = json.loads(partial.read_text()) if partial.exists() and not only else {}
     for sid in only or series or find_series(SRC):
-        if rows.get(sid, {}).get("status") == "ok" and all(p.exists() for p in paths(sid, day).values()):
+        built = all(p.exists() for p in paths(sid, day).values())
+        if rows.get(sid, {}).get("status") == "ok" and built:
+            continue
+        if sid not in rows and built and built_mark(sid, day).exists():
+            # built, but stopped before it was written down here: take its own record
+            r = rows[sid] = json.loads(built_mark(sid, day).read_text())
+            log(f"{sid:<26} {r['status']:<7} (built before the stop)")
+            tmp = partial.with_suffix(".tmp")
+            tmp.write_text(json.dumps(rows))
+            tmp.replace(partial)
             continue
         if prepare:
             prepare(sid, day)

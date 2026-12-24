@@ -278,3 +278,32 @@ def test_compare_says_a_network_error_is_a_failure_not_nothing_published(world, 
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=down))
     monkeypatch.setattr(od.time, "sleep", lambda s: None)
     assert od.compare({}, DAYS[2], [SERIES[0]]) == 1
+
+
+def test_a_rebuild_stopped_part_way_and_restarted_with_since_carries_the_day_on(world):
+    """End to end: stop a rebuild hard inside 15 Dec, start it again with an added --since,
+    and every 15 Dec series must still carry on from 14 Dec, and stay published."""
+    st = world.features / "rebuild" / "state.json"
+    record = json.loads(st.read_text())
+    record["done"] = {}                                                 # both days to do again
+    st.write_text(json.dumps(record))
+    p = world.start("old_days.py", "--rebuild", "--until", str(DAYS[2]))
+    oks = 0
+    for line in p.stdout:
+        if " ok " in line:
+            oks += 1
+            if oks == len(SERIES) + 1:                                  # 14 Dec done, one 15 Dec series built
+                os.killpg(p.pid, signal.SIGKILL)
+                break
+    p.wait()
+    done = json.loads(st.read_text())["done"]
+    assert list(done) == [str(DAYS[0])], done                          # stopped inside 15 Dec
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--since", str(DAYS[0]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    q = pl.read_csv(world.published / "quality" / f"{DAYS[1]}.csv", infer_schema=False)
+    rows = {x["series"]: x for x in q.to_dicts()}
+    assert set(rows) == set(SERIES)
+    assert all(rows[s]["from_previous_day"] == "True" for s in SERIES), (
+        {s: rows[s]["from_previous_day"] for s in SERIES}, r.stdout[-3000:])  # the book was carried on
+    assert all(world.file(s, DAYS[1]).exists() for s in SERIES)                # nothing withdrawn
+    assert "WITHDRAWN" not in r.stdout
