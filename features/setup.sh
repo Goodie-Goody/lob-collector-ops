@@ -46,6 +46,7 @@ PY
 fi
 
 mkdir -p "$APP"
+touch "$HOME/collector/jobs.lock"   # held shared by each job; a reboot for updates takes it exclusive
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[features]==$PKG_VERSION" "huggingface_hub>=0.25"
@@ -61,7 +62,7 @@ Wants=network-online.target
 Type=oneshot
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/features_daily.py
+ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/features_daily.py
 Environment=PYTHONUNBUFFERED=1
 # The collector always comes first: lowest priority, one core at most, 4 GB at most.
 # If a series goes over, only its own process is killed.
@@ -97,7 +98,7 @@ StartLimitBurst=6
 Type=exec
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/old_days.py
+ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/old_days.py
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h
@@ -125,7 +126,7 @@ StartLimitBurst=6
 Type=exec
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}
+ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h

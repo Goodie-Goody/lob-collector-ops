@@ -43,6 +43,7 @@ cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
 COLLECTOR_GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.load(open('$APP/series.json'))['groups']))")
 echo "   groups: $COLLECTOR_GROUPS"
 
+touch "$APP/jobs.lock"     # shared by the upload and features jobs, exclusive for a reboot
 echo "== 5/6 systemd units"
 # Retire the single-process service from the first setup, if present.
 if systemctl list-unit-files lob-collector.service >/dev/null 2>&1 && \
@@ -106,7 +107,7 @@ Wants=network-online.target
 Type=oneshot
 User=ubuntu
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/upload_daily.py
+ExecStart=/usr/bin/flock -s $APP/jobs.lock $APP/venv/bin/python $APP/upload_daily.py
 Nice=10
 CPUQuota=100%
 MemoryMax=6G

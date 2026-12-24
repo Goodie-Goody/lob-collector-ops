@@ -77,26 +77,60 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
     assert list(tmp_path.iterdir()) == []                              # nothing made
 
 
-@pytest.mark.parametrize("needed,busy,reboots", [(False, "", False), (True, "lob-upload", False),
-                                                 (True, "lob-features-rebuild", False), (True, "", True)])
-def test_reboots_only_when_needed_and_no_job_is_running(tmp_path, needed, busy, reboots):
+def _reboot(tmp_path, needed=True, busy="", broken="", hold=False):
+    """reboot_if_needed.sh against a fake systemctl; returns (reboot asked for, output)."""
+    import fcntl
     flag = tmp_path / "reboot-required"
     if needed:
         flag.write_text("*** System restart required ***\n")
         (tmp_path / "reboot-required.pkgs").write_text("linux-image-7.0.0-1020-oracle\ndbus\ndbus\n")
+    lock = tmp_path / "jobs.lock"
+    lock.touch()
     log = tmp_path / "calls"
     fake = tmp_path / "systemctl"
-    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in *{busy or "nothing-busy"}*) echo activating;; '
-                    f'show*) echo inactive;; esac\n')
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in *{broken or "nothing-broken"}*) exit 1;; '
+                    f'*{busy or "nothing-busy"}*) echo activating;; show*) echo inactive;; esac\n')
     fake.chmod(0o755)
-    r = subprocess.run(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], capture_output=True, text=True,
-                       env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
-                            "PATH": "/usr/bin:/bin"})
+    held = open(lock)
+    if hold:                                                          # a job running: it holds the shared lock
+        fcntl.flock(held, fcntl.LOCK_SH)
+    try:
+        r = subprocess.run(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], capture_output=True, text=True,
+                           env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
+                                "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin"}, timeout=30)
+    finally:
+        held.close()
     assert r.returncode == 0, r.stdout + r.stderr
     calls = log.read_text().splitlines() if log.exists() else []
-    assert ("reboot" in calls) is reboots, (calls, r.stdout)
+    return "reboot" in calls, r.stdout
+
+
+@pytest.mark.parametrize("needed,busy,reboots", [(False, "", False), (True, "lob-upload", False),
+                                                 (True, "lob-features-rebuild", False), (True, "", True)])
+def test_reboots_only_when_needed_and_no_job_is_running(tmp_path, needed, busy, reboots):
+    asked, out = _reboot(tmp_path, needed, busy)
+    assert asked is reboots, out
     if reboots:
-        assert "linux-image" in r.stdout
+        assert "linux-image" in out
+
+
+def test_a_state_that_cannot_be_read_is_not_taken_for_idle(tmp_path):
+    asked, out = _reboot(tmp_path, broken="lob-features-old")
+    assert not asked and "lob-features-old" in out
+
+
+def test_a_job_holding_the_lock_stops_the_reboot(tmp_path):
+    """A job that started after the state checks holds the shared lock: no reboot under it."""
+    asked, out = _reboot(tmp_path, hold=True)
+    assert not asked, out
+
+
+def test_every_protected_job_takes_the_shared_lock():
+    units = (OPS / "oracle_setup.sh").read_text() + (OPS / "features" / "setup.sh").read_text()
+    for script in ("upload_daily.py", "features_daily.py", "old_days.py\n", "old_days.py --rebuild"):
+        line = next(x for x in units.splitlines() if x.startswith("ExecStart=") and script.strip() in x
+                    and (script != "old_days.py\n" or x.endswith("old_days.py")))
+        assert line.startswith("ExecStart=/usr/bin/flock -s "), line
 
 
 def test_the_reboot_timer_runs_after_the_nightly_jobs_and_never_catches_up_at_boot():
