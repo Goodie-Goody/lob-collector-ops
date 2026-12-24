@@ -213,7 +213,11 @@ def run_series(sid, day):
                        env={**os.environ, "POLARS_MAX_THREADS": "1", "MAIC_TMPDIR": str(WORK)})
     if res.exists():
         return json.loads(res.read_text())
-    for x in paths(sid, day).values():
+    if built_mark(sid, day).exists() and all(x.exists() for x in paths(sid, day).values()):
+        # built and recorded, then stopped before it reported back: the day before's raw hours
+        # may be gone already, so its files and record are kept and used, not built again
+        return json.loads(built_mark(sid, day).read_text())
+    for x in [*paths(sid, day).values(), built_mark(sid, day)]:
         x.unlink(missing_ok=True)
     why = "killed (out of memory?)" if p.returncode < 0 else (p.stderr.strip().splitlines() or ["no output"])[-1]
     return {"series": sid, "day": str(day), "status": "error", "detail": f"exit {p.returncode}: {why}"[:300], "published": False}
@@ -231,8 +235,9 @@ def build_day(day, only=None, series=None, prepare=None):
         built = all(p.exists() for p in paths(sid, day).values())
         if rows.get(sid, {}).get("status") == "ok" and built:
             continue
-        if sid not in rows and built and built_mark(sid, day).exists():
-            # built, but stopped before it was written down here: take its own record
+        if rows.get(sid, {}).get("status") != "ok" and built and built_mark(sid, day).exists():
+            # built (perhaps after an earlier attempt failed), but stopped before it was
+            # written down here: take its own record
             r = rows[sid] = json.loads(built_mark(sid, day).read_text())
             log(f"{sid:<26} {r['status']:<7} (built before the stop)")
             tmp = partial.with_suffix(".tmp")

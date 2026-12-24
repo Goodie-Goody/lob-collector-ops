@@ -307,3 +307,41 @@ def test_a_rebuild_stopped_part_way_and_restarted_with_since_carries_the_day_on(
         {s: rows[s]["from_previous_day"] for s in SERIES}, r.stdout[-3000:])  # the book was carried on
     assert all(world.file(s, DAYS[1]).exists() for s in SERIES)                # nothing withdrawn
     assert "WITHDRAWN" not in r.stdout
+
+
+def _built(fd, sid, day):
+    """A series built for the day, with its own record, as build_one leaves it."""
+    for p in fd.paths(sid, day).values():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    fd.built_mark(sid, day).write_text(json.dumps({"series": sid, "day": str(day), "status": "ok", "published": True}))
+
+
+def test_a_series_killed_before_it_reported_back_keeps_its_files(world, monkeypatch, tmp_path):
+    """Built and recorded, then killed before result.json: its files and record are what a
+    restart needs, so they are kept and used, not deleted."""
+    import subprocess as sp
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_report")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+
+    def killed_after_building(*a, **k):
+        _built(fd, sid, day)
+        return sp.CompletedProcess(a[0], -9, "", "")
+    monkeypatch.setattr(fd.subprocess, "run", killed_after_building)
+    row = fd.run_series(sid, day)
+    assert row["status"] == "ok" and all(p.exists() for p in fd.paths(sid, day).values())
+
+
+def test_an_earlier_failure_does_not_hide_a_later_build(world, monkeypatch, tmp_path):
+    import pytest
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_later")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    partial = fd.WORK / "quality" / f"{day}.partial.json"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_text(json.dumps({sid: {"series": sid, "status": "error", "published": False}}))
+    _built(fd, sid, day)                                                 # a later attempt that finished
+    monkeypatch.setattr(fd, "run_series", lambda *a: pytest.fail("built again without the day before"))
+    monkeypatch.setattr(fd.csv, "DictWriter", lambda *a, **k: type("W", (), {"writeheader": lambda s: 0,
+                                                                         "writerows": lambda s, r: 0})())
+    rows = fd.build_day(day, series=[sid])
+    assert rows[0]["status"] == "ok"
