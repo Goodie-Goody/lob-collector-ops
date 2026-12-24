@@ -19,7 +19,7 @@ jobs:
       # the package at the version the server uses, with its test data
       - uses: actions/checkout@v4
         with:
-          repository: Goodie-Goody/crypto_lob_stream_pypi
+          repository: Goodie-Goody/crypto-lob-stream
           ref: v${{ steps.pin.outputs.version }}
           path: package
       - uses: actions/setup-python@v5

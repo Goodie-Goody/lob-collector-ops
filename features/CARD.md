@@ -25,7 +25,7 @@ flag for every minute.
 
 They are computed from [Crypto LOB Stream](https://huggingface.co/datasets/Goooddy/crypto-lob-stream)
 (the raw tick data, free as well) with the open-source package
-[crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi), so every number can be
+[crypto-lob-stream](https://github.com/Goodie-Goody/crypto-lob-stream), so every number can be
 rebuilt and checked.
 
 * **Spot:** Binance, Bybit, OKX, Coinbase and Kraken, 143 columns
