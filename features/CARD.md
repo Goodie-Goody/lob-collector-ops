@@ -5,9 +5,11 @@ language: [en]
 tags: [finance, cryptocurrency, market-microstructure, limit-order-book, order-flow-imbalance, liquidity, features, time-series]
 task_categories: [time-series-forecasting, tabular-regression]
 configs:
+  - config_name: preview
+    data_files: "spot/binance/BTCUSDT/2026-12-21.parquet"
+    default: true
   - config_name: spot
     data_files: "spot/**/*.parquet"
-    default: true
   - config_name: perpetuals
     data_files: "perpetuals/**/*.parquet"
   - config_name: quality
@@ -31,6 +33,7 @@ rebuilt and checked.
 * **Coins:** BTC, ETH and SOL on every feed; XRP and DOGE on every spot exchange; LINK, AVAX, DOT, LTC and ADA on some
 * **Period:** 30 Aug 2026 to today, a new day every night, with [some missing days](#know-before-you-use-it)
 * **Format:** Parquet, one file per series per UTC day, always 1,440 rows
+* **Viewer:** opens on one full day (Binance BTC/USDT, 21 Dec 2026); pick `spot`, `perpetuals` or `quality` above it for everything
 * **Licence:** CC BY-NC-SA 4.0, free for non-commercial research and education
 
 ## Quick start

@@ -210,6 +210,18 @@ def test_both_setups_hold_the_lock_while_they_change_units():
         assert take < text.index("tee $UNIT_DIR/" if "UNIT_DIR" in text else "/etc/systemd/system/"), script.name
 
 
+def test_the_features_viewer_opens_on_one_full_day():
+    """The viewer shows the default subset's first rows: all of spot starts with the first day
+    recorded, before any book, a page of empty cells. Open on one good day instead."""
+    card = (OPS / "features" / "CARD.md").read_text()
+    head = card.split("---")[1]
+    default = re.search(r"- config_name: (\w+)\n    data_files: \"([^\"]+)\"\n    default: true", head)
+    assert default and default.group(1) == "preview"
+    assert re.fullmatch(r"spot/[a-z_]+/[A-Z]+/\d{4}-\d{2}-\d{2}\.parquet", default.group(2))
+    for name in ("spot", "perpetuals", "quality"):
+        assert f"config_name: {name}" in head
+
+
 def _setup_with_stubs(tmp_path, busy, timer="inactive", args=(), state="active"):
     """setup.sh against stand-ins: systemctl answers as told, sudo runs only systemctl, and
     anything that would install (a venv, pip, a write under /etc) fails at once, offline."""
