@@ -349,3 +349,41 @@ def test_the_rebuild_unit_is_not_restarted_after_bad_dates():
 def test_bad_rebuild_dates_are_refused_before_the_unit_is_replaced():
     setup = (OPS / "features" / "setup.sh").read_text()
     assert setup.index("--plan >/dev/null") < setup.index("lob-features-rebuild.service.new >/dev/null <<UNIT")
+
+
+def test_the_reboot_runs_as_root_only_from_a_root_owned_copy():
+    """The service runs as root, so nothing it runs as root may be writable by the collector user."""
+    setup = (OPS / "oracle_setup.sh").read_text()
+    copy = next(x for x in setup.splitlines() if x.startswith('cp "$REPO/collector/run_collector.py"'))
+    assert "reboot_if_needed.sh" not in copy                          # not into the collector's own folder
+    assert 'sudo install -o root -g root -m 755 "$REPO/collector/reboot_if_needed.sh" /usr/local/sbin/lob-reboot-if-needed' in setup
+    unit = setup.split("lob-reboot.service >/dev/null <<UNIT", 1)[1].split("UNIT\n", 1)[0]
+    assert "ExecStart=/bin/bash /usr/local/sbin/lob-reboot-if-needed" in unit
+    assert "Environment=NOTIFY_USER=" in unit and "Environment=APP=$APP" in unit
+
+
+@pytest.mark.parametrize("user", ["ubuntu", ""])
+def test_as_root_the_notice_is_sent_as_the_collector_user_or_not_at_all(tmp_path, user):
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    log = tmp_path / "calls"
+    py = tmp_path / "app" / "venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    for f, body in ((bin_ / "id", 'echo 0\n'),
+                    (bin_ / "runuser", f'echo "runuser $*" >> {log}\nshift 3\nexec "$@"\n'),
+                    (py, f'echo "notice" >> {log}\n')):
+        f.write_text("#!/bin/sh\n" + body)
+        f.chmod(0o755)
+    assert _reboot(tmp_path, PATH=f"{bin_}:/usr/bin:/bin", NOTIFY_USER=user)[0]
+    calls = log.read_text().splitlines()
+    if user:
+        sent_as = next(i for i, c in enumerate(calls) if c.startswith(f"runuser -u ubuntu -- timeout 30 {py} -c "))
+        assert sent_as < calls.index("notice")
+    else:
+        assert "notice" not in calls and not any(c.startswith("runuser") for c in calls)
+
+
+def test_the_manual_features_build_takes_the_same_lock():
+    readme = (OPS / "README.md").read_text()
+    line = next(x for x in readme.splitlines() if "features_daily.py --day" in x and "--no-upload" in x)
+    assert line.startswith("flock -s ~/collector/jobs.lock "), line

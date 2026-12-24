@@ -39,9 +39,14 @@ done
 why=$(sort -u "$FLAG.pkgs" 2>/dev/null | tr '\n' ' ')
 why=${why:-updates}
 echo "rebooting for: $why"
-# a word to the phone first; never a reason not to reboot, even if it never returns
-(cd "$APP" 2>/dev/null && timeout "${NOTIFY_SECS:-30}" "$APP/venv/bin/python" -c 'import sys, notify; notify.send("Oracle rebooting for updates", sys.argv[1])' \
+# a word to the phone first; never a reason not to reboot, even if it never returns. Run as
+# root (the service), the collector's own code only ever runs as the collector user.
+as=""
+if [ "$(id -u)" = 0 ]; then as=${NOTIFY_USER:+runuser -u $NOTIFY_USER --}; fi
+if [ "$(id -u)" = 0 ] && [ -z "$as" ]; then echo "no NOTIFY_USER: no notice"; else
+(cd "$APP" 2>/dev/null && $as timeout "${NOTIFY_SECS:-30}" "$APP/venv/bin/python" -c 'import sys, notify; notify.send("Oracle rebooting for updates", sys.argv[1])' \
    "Restart needed for: $why. The recorder starts again by itself; the gap is recorded.") || true
+fi
 # systemctl only queues the reboot. The lock stays held until shutdown stops this unit, which
 # lob-reboot.service orders after the jobs, so a job waiting for the lock never starts on the
 # way down. If no reboot has come within HOLD_SECS, give the lock back and say so.

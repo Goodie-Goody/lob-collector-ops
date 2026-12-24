@@ -41,7 +41,7 @@ flock -s 8
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[fast]==$PKG_VERSION" "huggingface_hub>=0.25"
 
 echo "== 4/6 Collector files from the repo"
-cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/series.json" "$REPO/collector/reboot_if_needed.sh" "$APP/"
+cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/series.json" "$APP/"
 cp "$REPO/collector/maintenance.json" "$APP/maintenance.new" && mv "$APP/maintenance.new" "$APP/maintenance.json"     # in one go: the health check may be reading it
 mkdir -p "$HOME_DIR/tools"
 cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
@@ -131,6 +131,8 @@ UNIT
 
 # Reboot when Ubuntu needs one (new kernel, say), early morning after the nightly jobs and
 # only when none is running: see collector/reboot_if_needed.sh.
+# runs as root, so its script is a root-owned copy outside the collector's folder
+sudo install -o root -g root -m 755 "$REPO/collector/reboot_if_needed.sh" /usr/local/sbin/lob-reboot-if-needed
 sudo tee /etc/systemd/system/lob-reboot.service >/dev/null <<UNIT
 [Unit]
 Description=Reboot for system updates if needed and no upload or features job is running
@@ -140,7 +142,9 @@ Before=lob-upload.service lob-features.service lob-features-old.service lob-feat
 [Service]
 Type=oneshot
 TimeoutStartSec=15min
-ExecStart=/bin/bash $APP/reboot_if_needed.sh
+Environment=APP=$APP
+Environment=NOTIFY_USER=$(id -un)
+ExecStart=/bin/bash /usr/local/sbin/lob-reboot-if-needed
 UNIT
 
 sudo tee /etc/systemd/system/lob-reboot.timer >/dev/null <<UNIT

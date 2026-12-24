@@ -53,7 +53,7 @@ The gap report covers every series found on disk and writes `gap_report_silences
 
 ```bash
 bash ~/ops/features/setup.sh --on     # switch the nightly timer on (--off: off)
-~/features/venv/bin/python ~/features/features_daily.py --day 2026-12-16 --no-upload   # build a day, publish nothing
+flock -s ~/collector/jobs.lock ~/features/venv/bin/python ~/features/features_daily.py --day 2026-12-16 --no-upload   # build a day, publish nothing (under the jobs lock, so no reboot cuts it short)
 ```
 
 **Old days.** `old_days.py` does the same from the raw files on Hugging Face, deleting each download after use. It stands still from 00:15 to 01:20 and while either nightly job is running, and carries on where it was after a stop or a reboot.
