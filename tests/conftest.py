@@ -2,7 +2,8 @@
 Hugging Face, so the real jobs can be run end to end without a network or a token.
 
 The messages come from the package's own test data: PACKAGE_TESTS is the ``tests``
-folder of a checkout of crypto_lob_stream_pypi (default: ../crypto_lob_stream_pypi/tests)."""
+folder of a checkout of the package (default: ../crypto-lob-stream/tests, or the folder
+name it had before the rename, ../crypto_lob_stream_pypi/tests)."""
 import hashlib
 import os
 import shutil
@@ -16,7 +17,9 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 OPS = HERE.parent
-PACKAGE_TESTS = Path(os.environ.get("PACKAGE_TESTS", OPS.parent / "crypto_lob_stream_pypi" / "tests")).resolve()
+_CHECKOUT = next((OPS.parent / n for n in ("crypto-lob-stream", "crypto_lob_stream_pypi") if (OPS.parent / n).is_dir()),
+                 OPS.parent / "crypto-lob-stream")
+PACKAGE_TESTS = Path(os.environ.get("PACKAGE_TESTS", _CHECKOUT / "tests")).resolve()
 sys.path.insert(0, str(PACKAGE_TESTS))
 sys.path.insert(0, str(OPS / "collector"))
 SERIES = ["binance.BTCUSDT", "binance_futures.BTCUSDT", "kraken.BTCUSD"]

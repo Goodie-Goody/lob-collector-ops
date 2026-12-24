@@ -63,7 +63,7 @@ has one row per minute: depth, spread, order flow, trading cost and volatility, 
 * **Period:** 20 Aug 2026 to today, with [some missing days](#missing-days)
 * **Format:** Parquet, one file per series per day (UTC)
 * **Licence:** CC BY-NC-SA 4.0, free for non-commercial research and education
-* **Recorded with:** [crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi), open source
+* **Recorded with:** [crypto-lob-stream](https://github.com/Goodie-Goody/crypto-lob-stream), open source
 
 ## Quick start
 

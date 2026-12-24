@@ -1,6 +1,6 @@
 # lob-collector-ops
 
-Everything that runs the server behind two free datasets on Hugging Face: [Crypto LOB Stream](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) (order books and trades, tick by tick) and [Crypto LOB Features](https://huggingface.co/datasets/Goooddy/crypto-lob-stream-features) (one-minute features). The recording itself is done by the [crypto-lob-stream](https://github.com/Goodie-Goody/crypto_lob_stream_pypi) package; this repository installs it, watches it and publishes what it records.
+Everything that runs the server behind two free datasets on Hugging Face: [Crypto LOB Stream](https://huggingface.co/datasets/Goooddy/crypto-lob-stream) (order books and trades, tick by tick) and [Crypto LOB Features](https://huggingface.co/datasets/Goooddy/crypto-lob-stream-features) (one-minute features). The recording itself is done by the [crypto-lob-stream](https://github.com/Goodie-Goody/crypto-lob-stream) package; this repository installs it, watches it and publishes what it records.
 
 It runs on one small Arm server (Oracle Cloud, Ubuntu 24.04): 41 series from 8 feeds, around the clock.
 
@@ -114,7 +114,7 @@ None are stored here. They are files on the server only:
 Every pull request runs the real jobs end to end on three made-up days, against a fake Hugging Face: waiting for the raw upload, a damaged upload, a crash, a damaged download. No network, no token.
 
 ```bash
-pip install "../crypto_lob_stream_pypi[features]" pyarrow pytest    # a checkout of the package next to this folder
+pip install "../crypto-lob-stream[features]" pyarrow pytest    # a checkout of the package next to this folder
 pytest tests                                                        # about two minutes
 ```
 
