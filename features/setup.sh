@@ -14,6 +14,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
+UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
 PKG_VERSION=0.14.1
 
 if [ "${1:-}" = "--off" ]; then sudo systemctl disable --now lob-features.timer; echo "nightly features: off"; exit 0; fi
@@ -60,12 +61,16 @@ for unit in lob-features lob-features-old lob-features-rebuild; do
 done
 
 mkdir -p "$APP"
+mkdir -p "$HOME/collector"; touch "$HOME/collector/jobs.lock"   # held shared by each job; a reboot for updates takes it exclusive
+# held shared until this script ends, so a reboot for updates can't land while units are changed
+exec 8<"$HOME/collector/jobs.lock"
+flock -s 8
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[features]==$PKG_VERSION" "huggingface_hub>=0.25"
 cp "$HERE/features_daily.py" "$HERE/old_days.py" "$HERE/schema.json" "$APP/"
 
-sudo tee /etc/systemd/system/lob-features.service >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features.service >/dev/null <<UNIT
 [Unit]
 Description=Nightly order-book features for Hugging Face
 After=network-online.target
@@ -75,7 +80,7 @@ Wants=network-online.target
 Type=oneshot
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/features_daily.py
+ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/features_daily.py
 Environment=PYTHONUNBUFFERED=1
 # The collector always comes first: lowest priority, one core at most, 4 GB at most.
 # If a series goes over, only its own process is killed.
@@ -88,7 +93,7 @@ OOMPolicy=continue
 OOMScoreAdjust=900
 TimeoutStartSec=infinity
 UNIT
-sudo tee /etc/systemd/system/lob-features.timer >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features.timer >/dev/null <<UNIT
 [Unit]
 Description=Build yesterday's features after the raw upload (the job itself waits for it)
 
@@ -99,7 +104,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-sudo tee /etc/systemd/system/lob-features-old.service >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features-old.service >/dev/null <<UNIT
 [Unit]
 Description=Features for the old days, from the raw files on Hugging Face (pauses for the nightly jobs)
 After=network-online.target
@@ -111,7 +116,7 @@ StartLimitBurst=6
 Type=exec
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/old_days.py
+ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/old_days.py
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h
@@ -126,13 +131,23 @@ OOMScoreAdjust=950
 [Install]
 WantedBy=multi-user.target
 UNIT
-# dates the rebuild would refuse (a --since inside a stretch) are refused here, before its unit
-# is replaced: a refused run leaves the unit as it was
-if [ -n "$UNTIL" ] && [ -n "${SINCE:-}" ]; then
+# A rebuild unit written before the shared lock (or by any older version of this script) is
+# written again with the lock, keeping its dates, and left as it is otherwise: not started.
+MIGRATE=""
+if [ -z "$UNTIL" ] && [ -f "$UNIT_DIR/lob-features-rebuild.service" ]; then
+  ARGS=$(sed -n 's/^ExecStart=.*old_days\.py --rebuild --until \([0-9-]*\)\( --since \([0-9-]*\)\)\{0,1\}$/\1 \3/p' \
+         "$UNIT_DIR/lob-features-rebuild.service")
+  if [ -n "$ARGS" ]; then read -r UNTIL SINCE <<<"$ARGS"; MIGRATE=1; fi
+fi
+# new dates the rebuild would refuse (a --since inside a stretch) are refused here, before its
+# unit is replaced: a refused run leaves the unit as it was. Dates kept from an existing unit
+# (above) were accepted when it was set up, and only gain the lock.
+if [ -n "$UNTIL" ] && [ -z "$MIGRATE" ] && [ -n "${SINCE:-}" ]; then
   "$APP/venv/bin/python" "$APP/old_days.py" --rebuild --until "$UNTIL" --since "$SINCE" --plan >/dev/null || exit 1
 fi
 if [ -n "$UNTIL" ]; then
-sudo tee /etc/systemd/system/lob-features-rebuild.service >/dev/null <<UNIT
+# written beside it, then moved over it in one go: setup cut short leaves the old unit and its dates
+sudo tee $UNIT_DIR/.lob-features-rebuild.service.new >/dev/null <<UNIT
 [Unit]
 Description=Rebuild and republish the features of every day before $UNTIL${SINCE:+ from $SINCE} (pauses for the nightly jobs)
 After=network-online.target
@@ -144,7 +159,7 @@ StartLimitBurst=6
 Type=exec
 User=$(id -un)
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}
+ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h
@@ -161,9 +176,12 @@ TimeoutStartSec=infinity
 [Install]
 WantedBy=multi-user.target
 UNIT
+sudo mv -f $UNIT_DIR/.lob-features-rebuild.service.new $UNIT_DIR/lob-features-rebuild.service
 fi
 sudo systemctl daemon-reload
-if [ -n "$UNTIL" ]; then
+if [ -n "$MIGRATE" ]; then
+  echo "rebuild unit updated to take the shared lock (dates kept: --until $UNTIL${SINCE:+ --since $SINCE}); not started"
+elif [ -n "$UNTIL" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
   sudo systemctl enable -q --now lob-features-rebuild.service
 fi

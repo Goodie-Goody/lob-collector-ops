@@ -10,6 +10,7 @@ It runs on one small Arm server (Oracle Cloud, Ubuntu 24.04): 41 series from 8 f
 | Every 5 minutes | Health check | `collector/check_health.py` |
 | 00:30 | Raw upload: merge the day, check it, publish it | `collector/upload_daily.py` |
 | 01:15 | Features: wait for the raw upload, build, check, publish | `features/features_daily.py` |
+| Sundays 05:07 | Reboot, only if Ubuntu needs one for updates and no upload or features job is running (at most one a week) | `collector/reboot_if_needed.sh` |
 | The rest of the day, for now | Features for the days before 16 Dec 2026 | `features/old_days.py` |
 
 The recorder comes first: no other job ever stops or restarts it, and the features jobs run at the lowest priority. Files are written every 2 minutes, and each group is its own process (`lob-collector@GROUP`), so trouble in one leaves the rest alone.
@@ -52,7 +53,7 @@ The gap report covers every series found on disk and writes `gap_report_silences
 
 ```bash
 bash ~/ops/features/setup.sh --on     # switch the nightly timer on (--off: off)
-~/features/venv/bin/python ~/features/features_daily.py --day 2026-12-16 --no-upload   # build a day, publish nothing
+flock -s ~/collector/jobs.lock ~/features/venv/bin/python ~/features/features_daily.py --day 2026-12-16 --no-upload   # build a day, publish nothing (under the jobs lock, so no reboot cuts it short)
 ```
 
 **Old days.** `old_days.py` does the same from the raw files on Hugging Face, deleting each download after use. It stands still from 00:15 to 01:20 and while either nightly job is running, and carries on where it was after a stop or a reboot.

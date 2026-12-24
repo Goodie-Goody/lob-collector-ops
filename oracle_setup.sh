@@ -31,6 +31,11 @@ sudo sysctl -q --system
 
 echo "== 3/6 Python venv + crypto-lob-stream==$PKG_VERSION"
 mkdir -p "$APP"/{data,logs}
+touch "$APP/jobs.lock"     # shared by the upload and features jobs, exclusive for a reboot
+# held shared until this script ends, so a reboot for updates can't land while packages,
+# files or units are changed
+exec 8<"$APP/jobs.lock"
+flock -s 8
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[fast]==$PKG_VERSION" "huggingface_hub>=0.25"
@@ -106,7 +111,7 @@ Wants=network-online.target
 Type=oneshot
 User=ubuntu
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/upload_daily.py
+ExecStart=/usr/bin/flock -s $APP/jobs.lock $APP/venv/bin/python $APP/upload_daily.py
 Nice=10
 CPUQuota=100%
 MemoryMax=6G
@@ -119,6 +124,36 @@ Description=Upload yesterday's data to Hugging Face at 00:30 UTC
 [Timer]
 OnCalendar=*-*-* 00:30:00 UTC
 Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+# Reboot when Ubuntu needs one (new kernel, say), early morning after the nightly jobs and
+# only when none is running: see collector/reboot_if_needed.sh.
+# runs as root, so its script is a root-owned copy outside the collector's folder
+sudo install -o root -g root -m 755 "$REPO/collector/reboot_if_needed.sh" /usr/local/sbin/lob-reboot-if-needed
+sudo tee /etc/systemd/system/lob-reboot.service >/dev/null <<UNIT
+[Unit]
+Description=Reboot for system updates if needed and no upload or features job is running
+# at shutdown, stopped after the jobs: until then it holds their lock, so none starts on the way down
+Before=lob-upload.service lob-features.service lob-features-old.service lob-features-rebuild.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15min
+Environment=APP=$APP
+Environment=NOTIFY_USER=$(id -un)
+ExecStart=/bin/bash /usr/local/sbin/lob-reboot-if-needed
+UNIT
+
+sudo tee /etc/systemd/system/lob-reboot.timer >/dev/null <<UNIT
+[Unit]
+Description=Check on Sundays at 05:07 UTC whether a reboot for updates is due (at most one a week)
+
+[Timer]
+OnCalendar=Sun *-*-* 05:07:00 UTC
+Persistent=false
 
 [Install]
 WantedBy=timers.target
@@ -143,6 +178,8 @@ for g in $COLLECTOR_GROUPS; do
   echo "   restarted $g ($n)"
 done
 sudo systemctl enable -q --now lob-health.timer
+sudo systemctl enable -q --now lob-reboot.timer
+echo "   reboot for updates: when needed, Sundays 05:07 UTC, never during a nightly job"
 if [ -f "$APP/hf_token" ]; then
   sudo systemctl enable -q --now lob-upload.timer
   echo "   daily upload: on (00:30 UTC)"
