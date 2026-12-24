@@ -345,3 +345,81 @@ def test_an_earlier_failure_does_not_hide_a_later_build(world, monkeypatch, tmp_
                                                                          "writerows": lambda s, r: 0})())
     rows = fd.build_day(day, series=[sid])
     assert rows[0]["status"] == "ok"
+
+
+# ── Gemini's second review (FINDINGS on ad075f1) ────────────────────────────
+
+def test_extending_a_finished_rebuild_to_a_later_day_keeps_the_chain(world):
+    """1(a): a finished rebuild drops its work; a later --until must not then build the next day
+    of the same stretch without the day before's book."""
+    st = world.features / "rebuild" / "state.json"
+    record = json.loads(st.read_text())
+    record["done"] = {}
+    st.write_text(json.dumps(record))
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]))          # 14 and 15 Dec, then work dropped
+    assert r.returncode == 0, r.stdout + r.stderr
+    later = DAYS[2] + (DAYS[1] - DAYS[0])
+    r = world.run("old_days.py", "--rebuild", "--until", str(later))           # now 16 Dec too
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "WITHDRAWN" not in r.stdout
+    q = pl.read_csv(world.published / "quality" / f"{DAYS[2]}.csv", infer_schema=False)
+    assert {x["series"]: x["from_previous_day"] for x in q.to_dicts()} == {s: "True" for s in SERIES}
+    assert all(world.file(s, DAYS[2]).exists() for s in SERIES)
+
+
+def test_a_stretch_that_cannot_carry_on_is_rebuilt_from_its_first_day(world, monkeypatch, tmp_path):
+    """1(b) and 1(a) at the level of the plan: the first day not done must carry on from the
+    day before; when it can't, the whole stretch is built again from its start."""
+    import pytest
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_rewind")
+    fd = od.fd
+    days = DAYS[:3]
+    files = {d: {sid: {"depth": 1, "trades": 1} for sid in SERIES} for d in days}
+    st = {"done": {str(d): {"package": od.package_version()} for d in days[:2]}}
+    monkeypatch.setattr(fd, "load_state", lambda: st)
+    built = []
+
+    def build_day(day, **k):
+        built.append(day)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(fd, "build_day", build_day)
+    with pytest.raises(KeyboardInterrupt):
+        od.run_all(files, lambda s, b: None, until=days[2] + (days[1] - days[0]))
+    assert built == [days[0]]                                           # nothing to carry on from: from the start
+    for sid in SERIES:                                                  # now the day before is all there
+        p = fd.paths(sid, days[1])
+        for x in (p["book_state"], p["extra_state"]):
+            x.parent.mkdir(parents=True, exist_ok=True)
+            x.write_bytes(b"x")
+        (fd.raw_dirs(sid)["trades"] / str(days[1])).mkdir(parents=True, exist_ok=True)
+    built.clear()
+    with pytest.raises(KeyboardInterrupt):
+        od.run_all(files, lambda s, b: None, until=days[2] + (days[1] - days[0]))
+    assert built == [days[2]]
+
+
+def test_a_since_inside_a_stretch_tells_the_phone_and_is_not_retried(world):
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--since", str(DAYS[1]))
+    assert r.returncode == 2, r.stdout + r.stderr                       # the unit doesn't restart on 2
+    assert "PHONE: PROBLEM" in r.stdout and str(DAYS[0]) in r.stdout
+
+
+def test_compare_takes_okx_spot_in_the_exchanges_spelling(world, monkeypatch, tmp_path, capsys):
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_okx")
+    assert od.series_id("okx.BTC-USDT") == "okx.BTCUSDT" and od.series_id("kraken.BTC/USD") == "kraken.BTCUSD"
+    monkeypatch.setattr(od, "_built_afresh", lambda day, into: {"okx.BTCUSDT": False})
+    od.compare({}, DAYS[2], ["okx.BTC-USDT"])
+    out = capsys.readouterr().out
+    assert "okx.BTCUSDT" in out and "nothing published" not in out
+
+
+def test_a_manual_build_of_a_recent_day_builds_it_and_leaves_no_partial(world, monkeypatch, tmp_path):
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_manual")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    _built(fd, sid, day)
+    ran = []
+    monkeypatch.setattr(fd, "run_series", lambda s, d: ran.append(s) or {"series": s, "status": "ok", "published": True})
+    fd.build_day(day, only=[sid])
+    assert ran == [sid] and not (fd.WORK / "quality" / f"{day}.partial.json").exists()
+    fd.cleanup(day)
+    assert not fd.built_mark(sid, day).exists()                         # the record goes with the day

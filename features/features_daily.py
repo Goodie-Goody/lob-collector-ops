@@ -235,7 +235,7 @@ def build_day(day, only=None, series=None, prepare=None):
         built = all(p.exists() for p in paths(sid, day).values())
         if rows.get(sid, {}).get("status") == "ok" and built:
             continue
-        if rows.get(sid, {}).get("status") != "ok" and built and built_mark(sid, day).exists():
+        if not only and rows.get(sid, {}).get("status") != "ok" and built and built_mark(sid, day).exists():
             # built (perhaps after an earlier attempt failed), but stopped before it was
             # written down here: take its own record
             r = rows[sid] = json.loads(built_mark(sid, day).read_text())
@@ -249,9 +249,10 @@ def build_day(day, only=None, series=None, prepare=None):
         r = rows[sid] = run_series(sid, day)
         log(f"{sid:<26} {r['status']:<7} valid {r.get('book_valid')}  outage {r.get('outage_s')} s  "
             f"{r.get('seconds')} s  {r.get('peak_mb')} MB  {r.get('detail', '')}")
-        tmp = partial.with_suffix(".tmp")         # in one step: a crash must not leave half a file
-        tmp.write_text(json.dumps(rows))
-        tmp.replace(partial)
+        if not only:                              # a build of chosen series is not the day's record
+            tmp = partial.with_suffix(".tmp")     # in one step: a crash must not leave half a file
+            tmp.write_text(json.dumps(rows))
+            tmp.replace(partial)
     if only:
         return [rows[s] for s in only]
     rows = [rows[s] for s in sorted(rows)]
@@ -373,6 +374,9 @@ def cleanup(day):
             if p.name.split(".")[0] < cut:
                 p.unlink()
     for p in (WORK / "quality").glob("*.partial.json"):
+        if p.name[:10] <= str(day):
+            p.unlink()
+    for p in (WORK / "features").glob("*/*.row.json"):          # a finished day's own records go with it
         if p.name[:10] <= str(day):
             p.unlink()
 

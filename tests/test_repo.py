@@ -122,3 +122,9 @@ def test_setup_stops_the_nightly_timer_while_it_checks_and_installs(tmp_path):
 def test_a_running_nightly_job_gets_a_command_that_stops_it(tmp_path):
     r, _, _ = _setup_with_stubs(tmp_path, "lob-features.service")
     assert "sudo systemctl stop lob-features.service" in r.stdout
+
+
+def test_the_rebuild_unit_is_not_restarted_after_bad_dates():
+    setup = (OPS / "features" / "setup.sh").read_text()
+    unit = setup[setup.index("lob-features-rebuild.service >/dev/null <<UNIT"):]
+    assert "RestartPreventExitStatus=2" in unit[:unit.index("\nUNIT")]

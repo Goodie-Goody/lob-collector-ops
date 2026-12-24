@@ -30,6 +30,7 @@ from the book of the day before.
 import argparse
 import functools
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -89,9 +90,17 @@ def retry(what, fn, tries=6):
             time.sleep(30 * 2 ** i)
 
 
+def series_id(s):
+    """The one spelling of a series (kraken.BTC/USD and okx.BTC-USDT become kraken.BTCUSD and
+    okx.BTCUSDT), whichever way it is written."""
+    from crypto_lob_stream.venues import canonical_series
+    venue, _, symbol = s.partition(".")
+    return canonical_series(f"{venue}.{symbol.replace('-', '')}" if venue == "okx" else s)
+
+
 def listing():
     """{day: {series: {table: (path, bytes, sha256)}}} of the raw files on the Hub."""
-    from crypto_lob_stream.venues import FEATURE_VENUES, canonical_series
+    from crypto_lob_stream.venues import FEATURE_VENUES
     from huggingface_hub import HfApi
     out = {}
     for e in retry("list of raw files", lambda: list(HfApi(token=False).list_repo_tree(
@@ -100,7 +109,7 @@ def listing():
         if not m or m.group(1) not in TABLES or m.group(2) not in FEATURE_VENUES:
             continue
         table, venue, asset, day = m.groups()
-        sid = canonical_series(f"{venue}.{asset.replace('-', '') if venue == 'okx' else asset}")
+        sid = series_id(f"{venue}.{asset}")
         lfs = getattr(e, "lfs", None)
         out.setdefault(date.fromisoformat(day), {}).setdefault(sid, {})[table] = (
             e.path, e.size, getattr(lfs, "sha256", None))
@@ -132,13 +141,17 @@ def stretch_starts(files):
     return sorted(d for d in files if buildable(files, d) and not buildable(files, d - timedelta(days=1)))
 
 
+class BadSince(ValueError):
+    pass
+
+
 def check_since(files, since):
     starts = stretch_starts(files)
     if since and since not in starts:
         before = [d for d in starts if d < since][-1:]
         after = [d for d in starts if d > since][:1]
         near = ", ".join(map(str, before + after)) or "none"
-        raise ValueError(f"--since {since} is inside a stretch of recording: built alone it would have no book from "
+        raise BadSince(f"--since {since} is inside a stretch of recording: built alone it would have no book from "
                          f"the day before, and good published files would be withdrawn. Start where a stretch "
                          f"starts: {near}")
 
@@ -240,12 +253,65 @@ def fresh_work_for(key, rebuild=True):
     return had
 
 
+def _stretches(days):
+    """old_days' order (newest stretch first, each from its first day) back into stretches."""
+    out = []
+    for d in days:
+        if out and d - out[-1][-1] == timedelta(days=1):
+            out[-1].append(d)
+        else:
+            out.append([d])
+    return out
+
+
+def _built_on(sid, day):
+    """Built for that day in this work folder, and recorded as such."""
+    if not all(p.exists() for p in fd.paths(sid, day).values()):
+        return False
+    try:
+        rows = json.loads((fd.WORK / "quality" / f"{day}.partial.json").read_text())
+    except (FileNotFoundError, ValueError):
+        rows = {}
+    return rows.get(sid, {}).get("status") == "ok" or fd.built_mark(sid, day).exists()
+
+
+def carries_on(files, prev, day):
+    """Every series of ``day`` that also had a book on ``prev`` either is built already or can
+    carry on from ``prev`` here (its book and last hours are in the work folder)."""
+    before = set(buildable(files, prev))
+    return all(_built_on(sid, day) or fd.chained(sid, day) for sid in buildable(files, day) if sid in before)
+
+
+def rebuild_days(files, st, until, since):
+    """The days to rebuild, newest stretch first. A stretch whose first day not done can't carry
+    on from the day before (a finished rebuild dropped its work, or an older stretch's start
+    replaced its raw hours) is built again from its first day, so no day is built without the
+    book of the day before."""
+    todo = []
+    for stretch in _stretches(old_days(files, until, since)):
+        left = [d for d in stretch if not done_already(st, d, True)]
+        if not left:
+            continue
+        j = stretch.index(left[0])
+        if j and not carries_on(files, stretch[j - 1], left[0]):
+            fd.log(f"{left[0]} can't carry on from {stretch[j - 1]} here: rebuilding from {stretch[0]}")
+            for d in stretch:                                   # nothing of this stretch is reused
+                (fd.WORK / "quality" / f"{d}.partial.json").unlink(missing_ok=True)
+                for k in ("features", "book_state", "extra_state"):
+                    for p in (fd.WORK / k).glob(f"*/{d}.*"):
+                        p.unlink()
+            left = stretch
+        todo += left
+    return todo
+
+
 def run_all(files, send, until=None, since=None):
     check_since(files, since)
     if fresh_work_for(work_key(bool(until)), rebuild=bool(until)):
         fd.log("work from another package version cleared; days stopped part way start again")
     st, told, problems = fd.load_state(), [], []
-    todo = [d for d in old_days(files, until, since) if not done_already(st, d, bool(until))]
+    todo = (rebuild_days(files, st, until, since) if until
+            else [d for d in old_days(files) if not done_already(st, d, False)])
     fd.log(f"{len(todo)} {'days to rebuild' if until else 'old days to do'}")
     for i, day in enumerate(todo):
         t0 = time.time()
@@ -364,7 +430,6 @@ def compare(files, day, series):
     day before can't be matched by building the day alone. Returns 1 if any series could
     not be compared."""
     import polars as pl
-    from crypto_lob_stream.venues import canonical_series
     shutil.rmtree(OLD, ignore_errors=True)
     fd.WORK.mkdir(parents=True)
     pub, worst = OLD / "published", 0
@@ -375,7 +440,7 @@ def compare(files, day, series):
         shutil.rmtree(OLD, ignore_errors=True)
         return 1
     starts = ", ".join(map(str, stretch_starts(files)[-3:])) or "the first day of a stretch"
-    for sid in (canonical_series(s) for s in series):
+    for sid in (series_id(s) for s in series):
         venue, symbol = sid.split(".", 1)
         kind = "perpetuals" if venue in fd.SCHEMA["perpetual_exchanges"] else "spot"
         if sid not in afresh:
@@ -444,10 +509,10 @@ def main():
         _parser().error("--rebuild needs --until (the first day the nightly job builds with the new package)")
     if a.rebuild and a.since and a.since >= a.until:
         _parser().error("--since must be before --until")
-    if a.rebuild and a.since:
+    if a.rebuild and a.since and a.plan:
         try:
             check_since(listing(), a.since)
-        except ValueError as e:
+        except BadSince as e:
             _parser().error(str(e))
     if a.check:
         sys.exit(check(listing(), a.check, a.series))
@@ -468,6 +533,10 @@ def main():
     send = fd.collector_module("notify").send
     try:
         run_all(listing(), send, *((a.until, a.since) if a.rebuild else (None, None)))
+    except BadSince as e:
+        fd.log(f"NOT STARTED: {e}")
+        send("PROBLEM: features rebuild not started", f"{e}\nNot tried again: set it up with a --since that starts a stretch.")
+        sys.exit(2)                                           # the unit doesn't restart on 2
     except Exception as e:
         fd.log(f"FAILED: {type(e).__name__}: {e}")
         send("PROBLEM: " + ("features rebuild" if a.rebuild else "old features") + " stopped", f"{type(e).__name__}: {e}\nIt tries again in an hour; nothing is lost.")

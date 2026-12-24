@@ -143,6 +143,7 @@ ExecStart=$APP/venv/bin/python $APP/old_days.py --rebuild --until $UNTIL${SINCE:
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h
+RestartPreventExitStatus=2
 Nice=19
 IOSchedulingClass=idle
 CPUQuota=100%
@@ -159,6 +160,10 @@ fi
 sudo systemctl daemon-reload
 if [ -n "$UNTIL" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
+  # dates the rebuild would refuse (a --since inside a stretch) are refused here, before it starts
+  if [ -n "${SINCE:-}" ]; then
+    "$APP/venv/bin/python" "$APP/old_days.py" --rebuild --until "$UNTIL" --since "$SINCE" --plan >/dev/null || exit 1
+  fi
   sudo systemctl enable -q --now lob-features-rebuild.service
 fi
 if [ "${1:-}" = "--on" ] || [ "${1:-}" = "--old-on" ]; then
