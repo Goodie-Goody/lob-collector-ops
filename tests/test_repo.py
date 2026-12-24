@@ -77,7 +77,25 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
     assert list(tmp_path.iterdir()) == []                              # nothing made
 
 
-def _reboot(tmp_path, needed=True, busy="", broken="", hold=False):
+FAKE_SYSTEMCTL = r"""#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+[ "$1" = reboot ] && exit 0
+[ "$1" = show ] || exit 1
+prop=$3; unit=${5%.service}
+has() { case " $1 " in *" $unit "*) return 0;; esac; return 1; }
+has "$FAKE_BROKEN" && exit 1
+case "$prop" in
+  LoadState) has "$FAKE_ABSENT" && echo not-found || echo loaded;;
+  NeedDaemonReload) has "$FAKE_STALE" && echo yes || echo no;;
+  ExecStart) has "$FAKE_ABSENT" && exit 0
+             has "$FAKE_UNLOCKED" && echo "{ path=/x/venv/bin/python ; argv[]=/x/venv/bin/python /x/job.py ; }" \
+               || echo "{ path=/usr/bin/flock ; argv[]=/usr/bin/flock -s /x/jobs.lock /x/venv/bin/python /x/job.py ; }";;
+  ActiveState) has "$FAKE_BUSY" && echo activating || echo inactive;;
+esac
+"""
+
+
+def _reboot(tmp_path, needed=True, busy="", broken="", hold=False, unlocked="", stale="", absent=""):
     """reboot_if_needed.sh against a fake systemctl; returns (reboot asked for, output)."""
     import fcntl
     flag = tmp_path / "reboot-required"
@@ -88,8 +106,7 @@ def _reboot(tmp_path, needed=True, busy="", broken="", hold=False):
     lock.touch()
     log = tmp_path / "calls"
     fake = tmp_path / "systemctl"
-    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in cat*) exit 1;; *{broken or "nothing-broken"}*) exit 1;; '
-                    f'*{busy or "nothing-busy"}*) echo activating;; show*) echo inactive;; esac\n')
+    fake.write_text(FAKE_SYSTEMCTL)
     fake.chmod(0o755)
     held = open(lock)
     if hold:                                                          # a job running: it holds the shared lock
@@ -97,7 +114,9 @@ def _reboot(tmp_path, needed=True, busy="", broken="", hold=False):
     try:
         r = subprocess.run(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], capture_output=True, text=True,
                            env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
-                                "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin"}, timeout=30)
+                                "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin", "FAKE_LOG": str(log),
+                                "FAKE_BUSY": busy, "FAKE_BROKEN": broken, "FAKE_UNLOCKED": unlocked,
+                                "FAKE_STALE": stale, "FAKE_ABSENT": absent}, timeout=30)
     finally:
         held.close()
     assert r.returncode == 0, r.stdout + r.stderr
@@ -169,17 +188,23 @@ def test_an_existing_rebuild_unit_is_moved_under_the_lock_with_its_dates_and_not
 
 def test_the_reboot_refuses_while_a_job_unit_does_not_take_the_lock(tmp_path):
     """A machine never set up again since the lock came: its old units would run unlocked."""
-    import fcntl  # noqa: F401  (same helper as the other reboot tests)
-    flag = tmp_path / "reboot-required"
-    flag.write_text("x\n")
-    lock = tmp_path / "jobs.lock"
-    lock.touch()
-    log = tmp_path / "calls"
-    fake = tmp_path / "systemctl"
-    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in "cat lob-features-old.service") '
-                    f'echo "ExecStart=/x/venv/bin/python /x/old_days.py";; cat*) exit 1;; show*) echo inactive;; esac\n')
-    fake.chmod(0o755)
-    r = subprocess.run(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], capture_output=True, text=True,
-                       env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
-                            "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin"}, timeout=30)
-    assert "reboot" not in log.read_text().splitlines() and "lob-features-old" in r.stdout, r.stdout
+    asked, out = _reboot(tmp_path, unlocked="lob-features-old")
+    assert not asked and "lob-features-old" in out
+
+
+def test_the_reboot_goes_by_what_systemd_loaded_not_the_file_on_disk(tmp_path):
+    """A unit written but not yet reloaded (setup stopped half way) still runs the old command."""
+    asked, out = _reboot(tmp_path, stale="lob-features-rebuild")
+    assert not asked and "lob-features-rebuild" in out
+
+
+def test_job_units_that_are_not_installed_do_not_stop_the_reboot(tmp_path):
+    asked, out = _reboot(tmp_path, absent="lob-features lob-features-old lob-features-rebuild")
+    assert asked, out
+
+
+def test_both_setups_hold_the_lock_while_they_change_units():
+    for script in (OPS / "oracle_setup.sh", OPS / "features" / "setup.sh"):
+        text = script.read_text()
+        take = text.index("flock -s 8")
+        assert take < text.index("tee $UNIT_DIR/" if "UNIT_DIR" in text else "/etc/systemd/system/"), script.name

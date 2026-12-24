@@ -47,7 +47,10 @@ PY
 fi
 
 mkdir -p "$APP"
-touch "$HOME/collector/jobs.lock"   # held shared by each job; a reboot for updates takes it exclusive
+mkdir -p "$HOME/collector"; touch "$HOME/collector/jobs.lock"   # held shared by each job; a reboot for updates takes it exclusive
+# held shared until this script ends, so a reboot for updates can't land while units are changed
+exec 8<"$HOME/collector/jobs.lock"
+flock -s 8
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[features]==$PKG_VERSION" "huggingface_hub>=0.25"

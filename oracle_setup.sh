@@ -44,6 +44,9 @@ COLLECTOR_GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.lo
 echo "   groups: $COLLECTOR_GROUPS"
 
 touch "$APP/jobs.lock"     # shared by the upload and features jobs, exclusive for a reboot
+# held shared until this script ends, so a reboot for updates can't land while units are changed
+exec 8<"$APP/jobs.lock"
+flock -s 8
 echo "== 5/6 systemd units"
 # Retire the single-process service from the first setup, if present.
 if systemctl list-unit-files lob-collector.service >/dev/null 2>&1 && \
