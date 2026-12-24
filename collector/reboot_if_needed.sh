@@ -39,7 +39,13 @@ done
 why=$(sort -u "$FLAG.pkgs" 2>/dev/null | tr '\n' ' ')
 why=${why:-updates}
 echo "rebooting for: $why"
-# a word to the phone first; never a reason not to reboot
-(cd "$APP" 2>/dev/null && "$APP/venv/bin/python" -c 'import sys, notify; notify.send("Oracle rebooting for updates", sys.argv[1])' \
+# a word to the phone first; never a reason not to reboot, even if it never returns
+(cd "$APP" 2>/dev/null && timeout "${NOTIFY_SECS:-30}" "$APP/venv/bin/python" -c 'import sys, notify; notify.send("Oracle rebooting for updates", sys.argv[1])' \
    "Restart needed for: $why. The recorder starts again by itself; the gap is recorded.") || true
-exec "$SYSTEMCTL" reboot
+# systemctl only queues the reboot. The lock stays held until shutdown stops this unit, which
+# lob-reboot.service orders after the jobs, so a job waiting for the lock never starts on the
+# way down. If no reboot has come within HOLD_SECS, give the lock back and say so.
+"$SYSTEMCTL" reboot || { echo "systemctl reboot failed: no reboot"; exit 1; }
+sleep "${HOLD_SECS:-600}"
+echo "no reboot within ${HOLD_SECS:-600}s of asking for one: giving the lock back"
+exit 1

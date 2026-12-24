@@ -146,7 +146,8 @@ if [ -n "$UNTIL" ] && [ -z "$MIGRATE" ] && [ -n "${SINCE:-}" ]; then
   "$APP/venv/bin/python" "$APP/old_days.py" --rebuild --until "$UNTIL" --since "$SINCE" --plan >/dev/null || exit 1
 fi
 if [ -n "$UNTIL" ]; then
-sudo tee $UNIT_DIR/lob-features-rebuild.service >/dev/null <<UNIT
+# written beside it, then moved over it in one go: setup cut short leaves the old unit and its dates
+sudo tee $UNIT_DIR/.lob-features-rebuild.service.new >/dev/null <<UNIT
 [Unit]
 Description=Rebuild and republish the features of every day before $UNTIL${SINCE:+ from $SINCE} (pauses for the nightly jobs)
 After=network-online.target
@@ -175,6 +176,7 @@ TimeoutStartSec=infinity
 [Install]
 WantedBy=multi-user.target
 UNIT
+sudo mv -f $UNIT_DIR/.lob-features-rebuild.service.new $UNIT_DIR/lob-features-rebuild.service
 fi
 sudo systemctl daemon-reload
 if [ -n "$MIGRATE" ]; then

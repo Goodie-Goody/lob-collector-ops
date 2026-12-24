@@ -95,7 +95,7 @@ esac
 """
 
 
-def _reboot(tmp_path, needed=True, busy="", broken="", hold=False, unlocked="", stale="", absent=""):
+def _reboot(tmp_path, needed=True, busy="", broken="", hold=False, unlocked="", stale="", absent="", **extra):
     """reboot_if_needed.sh against a fake systemctl; returns (reboot asked for, output)."""
     import fcntl
     flag = tmp_path / "reboot-required"
@@ -116,11 +116,12 @@ def _reboot(tmp_path, needed=True, busy="", broken="", hold=False, unlocked="", 
                            env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
                                 "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin", "FAKE_LOG": str(log),
                                 "FAKE_BUSY": busy, "FAKE_BROKEN": broken, "FAKE_UNLOCKED": unlocked,
-                                "FAKE_STALE": stale, "FAKE_ABSENT": absent}, timeout=30)
+                                "FAKE_STALE": stale, "FAKE_ABSENT": absent, "HOLD_SECS": "0", **extra}, timeout=30)
     finally:
         held.close()
-    assert r.returncode == 0, r.stdout + r.stderr
     calls = log.read_text().splitlines() if log.exists() else []
+    # after asking for a reboot it waits to be stopped by it; here none comes, so it says so and fails
+    assert r.returncode == (1 if "reboot" in calls else 0), r.stdout + r.stderr
     return "reboot" in calls, r.stdout
 
 
@@ -204,10 +205,79 @@ def test_job_units_that_are_not_installed_do_not_stop_the_reboot(tmp_path):
 
 
 def test_both_setups_hold_the_lock_while_they_change_units():
+    """From the first install or copy on, so a reboot can't cut a pip install or a copy short."""
     for script in (OPS / "oracle_setup.sh", OPS / "features" / "setup.sh"):
         text = script.read_text()
         take = text.index("flock -s 8")
         assert take < text.index("tee $UNIT_DIR/" if "UNIT_DIR" in text else "/etc/systemd/system/"), script.name
+        assert take < text.index("/bin/pip\" install"), script.name
+        assert take < text.index("\ncp "), script.name
+
+
+def test_a_notification_that_never_returns_does_not_stop_the_reboot(tmp_path):
+    py = tmp_path / "app" / "venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.write_text("#!/bin/sh\nsleep 60\n")                              # stuck on DNS, say
+    py.chmod(0o755)
+    assert _reboot(tmp_path, NOTIFY_SECS="1")[0]
+
+
+def test_the_reboot_keeps_the_lock_until_shutdown_stops_it(tmp_path):
+    """systemctl reboot only queues the reboot: a job waiting for the lock must not get it then.
+    The unit is stopped after the jobs at shutdown, and gives the lock back if no reboot comes."""
+    import fcntl
+    import time
+    flag, lock, log = tmp_path / "reboot-required", tmp_path / "jobs.lock", tmp_path / "calls"
+    flag.write_text("*** System restart required ***\n")
+    lock.touch()
+    fake = tmp_path / "systemctl"
+    fake.write_text(FAKE_SYSTEMCTL)
+    fake.chmod(0o755)
+    p = subprocess.Popen(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True,
+                         env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
+                              "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin", "FAKE_LOG": str(log),
+                              "FAKE_BUSY": "", "FAKE_BROKEN": "", "FAKE_UNLOCKED": "", "FAKE_STALE": "",
+                              "FAKE_ABSENT": "", "HOLD_SECS": "4"})
+    try:
+        for _ in range(100):
+            if log.exists() and "reboot" in log.read_text().splitlines():
+                break
+            time.sleep(0.05)
+        time.sleep(0.3)
+        with open(lock) as f:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)            # a job would wait here
+        out, _ = p.communicate(timeout=20)
+    finally:
+        p.kill()
+    assert p.returncode != 0 and "no reboot" in out, out                # and then the lock is free again
+    with open(lock) as f:
+        fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    unit = (OPS / "oracle_setup.sh").read_text().split("lob-reboot.service >/dev/null <<UNIT", 1)[1].split("UNIT\n", 1)[0]
+    before = next(x for x in unit.splitlines() if x.startswith("Before="))
+    for job in ("lob-upload", "lob-features", "lob-features-old", "lob-features-rebuild"):
+        assert f"{job}.service" in before.removeprefix("Before=").split(), job
+
+
+def test_a_setup_cut_short_while_writing_the_rebuild_unit_keeps_its_dates(tmp_path):
+    units, home, bin_ = tmp_path / "units", tmp_path / "home", tmp_path / "bin"
+    for d in (units, home / "features" / "venv" / "bin", home / "collector", bin_):
+        d.mkdir(parents=True)
+    dates = "--rebuild --until 2026-12-24 --since 2026-12-07"
+    (units / "lob-features-rebuild.service").write_text(f"[Service]\nExecStart=/x/venv/bin/python /x/old_days.py {dates}\n")
+    for name, body in (("systemctl", 'case "$*" in show*) echo inactive;; esac\n'), ("sudo", 'exec "$@"\n'),
+                       ("tee", 'case "$1" in *lob-features-rebuild*) head -c 40 > "$1"; exit 1;; esac\n'
+                               'exec /usr/bin/tee "$@"\n')):        # the write stops part way
+        (bin_ / name).write_text("#!/bin/sh\n" + body)
+        (bin_ / name).chmod(0o755)
+    pip = home / "features" / "venv" / "bin" / "pip"
+    pip.write_text("#!/bin/sh\nexit 0\n")
+    pip.chmod(0o755)
+    r = subprocess.run(["bash", str(OPS / "features" / "setup.sh")], capture_output=True, text=True,
+                       env={"HOME": str(home), "UNIT_DIR": str(units), "PATH": f"{bin_}:/usr/bin:/bin"})
+    assert r.returncode != 0
+    assert (units / "lob-features-rebuild.service").read_text().rstrip().endswith(dates)
 
 
 def test_the_features_viewer_opens_on_one_full_day():
@@ -272,10 +342,10 @@ def test_a_running_nightly_job_gets_a_command_that_stops_it(tmp_path):
 
 def test_the_rebuild_unit_is_not_restarted_after_bad_dates():
     setup = (OPS / "features" / "setup.sh").read_text()
-    unit = setup[setup.index("lob-features-rebuild.service >/dev/null <<UNIT"):]
+    unit = setup[setup.index("lob-features-rebuild.service.new >/dev/null <<UNIT"):]
     assert "RestartPreventExitStatus=2" in unit[:unit.index("\nUNIT")]
 
 
 def test_bad_rebuild_dates_are_refused_before_the_unit_is_replaced():
     setup = (OPS / "features" / "setup.sh").read_text()
-    assert setup.index("--plan >/dev/null") < setup.index("lob-features-rebuild.service >/dev/null <<UNIT")
+    assert setup.index("--plan >/dev/null") < setup.index("lob-features-rebuild.service.new >/dev/null <<UNIT")

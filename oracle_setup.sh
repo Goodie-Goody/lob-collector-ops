@@ -31,6 +31,11 @@ sudo sysctl -q --system
 
 echo "== 3/6 Python venv + crypto-lob-stream==$PKG_VERSION"
 mkdir -p "$APP"/{data,logs}
+touch "$APP/jobs.lock"     # shared by the upload and features jobs, exclusive for a reboot
+# held shared until this script ends, so a reboot for updates can't land while packages,
+# files or units are changed
+exec 8<"$APP/jobs.lock"
+flock -s 8
 [ -d "$APP/venv" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[fast]==$PKG_VERSION" "huggingface_hub>=0.25"
@@ -43,10 +48,6 @@ cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
 COLLECTOR_GROUPS=$("$APP/venv/bin/python" -c "import json;print(' '.join(json.load(open('$APP/series.json'))['groups']))")
 echo "   groups: $COLLECTOR_GROUPS"
 
-touch "$APP/jobs.lock"     # shared by the upload and features jobs, exclusive for a reboot
-# held shared until this script ends, so a reboot for updates can't land while units are changed
-exec 8<"$APP/jobs.lock"
-flock -s 8
 echo "== 5/6 systemd units"
 # Retire the single-process service from the first setup, if present.
 if systemctl list-unit-files lob-collector.service >/dev/null 2>&1 && \
@@ -133,9 +134,12 @@ UNIT
 sudo tee /etc/systemd/system/lob-reboot.service >/dev/null <<UNIT
 [Unit]
 Description=Reboot for system updates if needed and no upload or features job is running
+# at shutdown, stopped after the jobs: until then it holds their lock, so none starts on the way down
+Before=lob-upload.service lob-features.service lob-features-old.service lob-features-rebuild.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=15min
 ExecStart=/bin/bash $APP/reboot_if_needed.sh
 UNIT
 
