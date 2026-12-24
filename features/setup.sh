@@ -126,6 +126,11 @@ OOMScoreAdjust=950
 [Install]
 WantedBy=multi-user.target
 UNIT
+# dates the rebuild would refuse (a --since inside a stretch) are refused here, before its unit
+# is replaced: a refused run leaves the unit as it was
+if [ -n "$UNTIL" ] && [ -n "${SINCE:-}" ]; then
+  "$APP/venv/bin/python" "$APP/old_days.py" --rebuild --until "$UNTIL" --since "$SINCE" --plan >/dev/null || exit 1
+fi
 if [ -n "$UNTIL" ]; then
 sudo tee /etc/systemd/system/lob-features-rebuild.service >/dev/null <<UNIT
 [Unit]
@@ -160,10 +165,6 @@ fi
 sudo systemctl daemon-reload
 if [ -n "$UNTIL" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
-  # dates the rebuild would refuse (a --since inside a stretch) are refused here, before it starts
-  if [ -n "${SINCE:-}" ]; then
-    "$APP/venv/bin/python" "$APP/old_days.py" --rebuild --until "$UNTIL" --since "$SINCE" --plan >/dev/null || exit 1
-  fi
   sudo systemctl enable -q --now lob-features-rebuild.service
 fi
 if [ "${1:-}" = "--on" ] || [ "${1:-}" = "--old-on" ]; then

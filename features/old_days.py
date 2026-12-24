@@ -282,27 +282,32 @@ def carries_on(files, prev, day):
     return all(_built_on(sid, day) or fd.chained(sid, day) for sid in buildable(files, day) if sid in before)
 
 
-def rebuild_days(files, st, until, since):
-    """The days to rebuild, newest stretch first. A stretch whose first day not done can't carry
-    on from the day before (a finished rebuild dropped its work, or an older stretch's start
-    replaced its raw hours) is built again from its first day, so no day is built without the
-    book of the day before."""
-    todo = []
-    for stretch in _stretches(old_days(files, until, since)):
-        left = [d for d in stretch if not done_already(st, d, True)]
-        if not left:
-            continue
-        j = stretch.index(left[0])
-        if j and not carries_on(files, stretch[j - 1], left[0]):
+def stretch_days(files, st, stretch, clear=False):
+    """The days of one stretch to rebuild. If its first day not done can't carry on from the
+    day before (a finished rebuild dropped its work, or another stretch's start replaced its
+    raw hours), the whole stretch, from its first day, so no day is built without the book of
+    the day before. ``clear`` also deletes the stretch's leftover work; without it this only
+    reads, for --plan."""
+    left = [d for d in stretch if not done_already(st, d, True)]
+    if not left:
+        return []
+    j = stretch.index(left[0])
+    if j and not carries_on(files, stretch[j - 1], left[0]):
+        if clear:
             fd.log(f"{left[0]} can't carry on from {stretch[j - 1]} here: rebuilding from {stretch[0]}")
             for d in stretch:                                   # nothing of this stretch is reused
                 (fd.WORK / "quality" / f"{d}.partial.json").unlink(missing_ok=True)
                 for k in ("features", "book_state", "extra_state"):
                     for p in (fd.WORK / k).glob(f"*/{d}.*"):
                         p.unlink()
-            left = stretch
-        todo += left
-    return todo
+        return list(stretch)
+    return left
+
+
+def rebuild_days(files, st, until, since):
+    """Every day a rebuild would build now, newest stretch first (read only: for --plan and
+    the count; run_all decides each stretch again when it gets to it)."""
+    return [d for stretch in _stretches(old_days(files, until, since)) for d in stretch_days(files, st, stretch)]
 
 
 def run_all(files, send, until=None, since=None):
@@ -310,45 +315,60 @@ def run_all(files, send, until=None, since=None):
     if fresh_work_for(work_key(bool(until)), rebuild=bool(until)):
         fd.log("work from another package version cleared; days stopped part way start again")
     st, told, problems = fd.load_state(), [], []
-    todo = (rebuild_days(files, st, until, since) if until
-            else [d for d in old_days(files) if not done_already(st, d, False)])
-    fd.log(f"{len(todo)} {'days to rebuild' if until else 'old days to do'}")
-    for i, day in enumerate(todo):
-        t0 = time.time()
-        rows = fd.build_day(day, series=buildable(files, day), prepare=lambda s, d: fetch(files, s, d))
-        failed = [r for r in rows if r.get("status") == "error"]
-        if until and failed:
-            # A series that failed to build (killed for memory, say) is not a series that
-            # failed its checks. The next day carries on from this one, so stop here: the day
-            # stays as published, its work is kept, and the retry builds this same day again.
-            fd.log(f"{day}: {len(failed)} series failed to build; stopped, the day is left as published")
-            problems += [f"   NOT REBUILT {day}: {r['series']} failed ({r.get('detail')})" for r in failed]
-            shutil.rmtree(DOWN, ignore_errors=True)
-            send("features rebuild: stopped at a day that failed to build", "\n".join(told + problems))
-            raise RuntimeError(f"{day} not rebuilt ({len(failed)} series failed to build); trying it again later")
-        good = [r for r in rows if r.get("published")]
-        made = fd.stage(day, rows)                   # a day with no good series still gets its quality file
-        wait_turn()
-        size = retry(f"upload of {day}", lambda: fd.upload(day, made))
-        if until:
-            gone = retry(f"clean-up of {day}", lambda: withdraw_stale(day, made))
-            problems += [f"   WITHDRAWN {day} {g} (published before, not passed now)" for g in gone]
-        st["done"][str(day)] = {"series": len(good), "bytes": size, "package": package_version(),
-                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        fd.save_state(st)
-        shutil.rmtree(fd.STAGE, ignore_errors=True)
-        fd.cleanup(day)
-        line = f"{day}: {len(good)} of {len(rows)} series, {size / 1e6:.1f} MB, {(time.time() - t0) / 60:.0f} min"
-        fd.log(line)
-        told.append(line)
-        problems += [f"   NOT PUBLISHED {day} {r['series']}: {r.get('detail')}" for r in rows if not r.get("published")]
-        left = len(todo) - i - 1
-        if len(told) == TELL_EVERY or not left:
-            send(f"old features: {left} days left" if left else "old features: ALL DONE", "\n".join(told + problems))
-            told, problems = [], []
+    if until:
+        planned = rebuild_days(files, st, until, since)
+        # each stretch's days are decided again when it is reached: a newer stretch built first
+        # may have replaced the raw hours an older one's resumed day was to carry on from
+        batches = [lambda stretch=stretch: stretch_days(files, st, stretch, clear=True)
+                   for stretch in _stretches(old_days(files, until, since))]
+    else:
+        planned = [d for d in old_days(files) if not done_already(st, d, False)]
+        batches = [lambda: planned]
+    fd.log(f"{len(planned)} {'days to rebuild' if until else 'old days to do'}")
+    built = 0
+    for batch in batches:
+        for day in batch():
+            told, problems = one_day(files, send, st, day, until, told, problems)
+            built += 1
+            if len(told) == TELL_EVERY:
+                send(f"old features: about {max(len(planned) - built, 0)} days left", "\n".join(told + problems))
+                told, problems = [], []
     shutil.rmtree(DOWN, ignore_errors=True)
-    if todo:
+    if built:
+        send("old features: ALL DONE", "\n".join(told + problems))
         shutil.rmtree(fd.WORK, ignore_errors=True)   # everything is published; only the record of days stays
+
+
+def one_day(files, send, st, day, until, told, problems):
+    t0 = time.time()
+    rows = fd.build_day(day, series=buildable(files, day), prepare=lambda s, d: fetch(files, s, d))
+    failed = [r for r in rows if r.get("status") == "error"]
+    if until and failed:
+        # A series that failed to build (killed for memory, say) is not a series that
+        # failed its checks. The next day carries on from this one, so stop here: the day
+        # stays as published, its work is kept, and the retry builds this same day again.
+        fd.log(f"{day}: {len(failed)} series failed to build; stopped, the day is left as published")
+        problems += [f"   NOT REBUILT {day}: {r['series']} failed ({r.get('detail')})" for r in failed]
+        shutil.rmtree(DOWN, ignore_errors=True)
+        send("features rebuild: stopped at a day that failed to build", "\n".join(told + problems))
+        raise RuntimeError(f"{day} not rebuilt ({len(failed)} series failed to build); trying it again later")
+    good = [r for r in rows if r.get("published")]
+    made = fd.stage(day, rows)                   # a day with no good series still gets its quality file
+    wait_turn()
+    size = retry(f"upload of {day}", lambda: fd.upload(day, made))
+    if until:
+        gone = retry(f"clean-up of {day}", lambda: withdraw_stale(day, made))
+        problems += [f"   WITHDRAWN {day} {g} (published before, not passed now)" for g in gone]
+    st["done"][str(day)] = {"series": len(good), "bytes": size, "package": package_version(),
+                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    fd.save_state(st)
+    shutil.rmtree(fd.STAGE, ignore_errors=True)
+    fd.cleanup(day)
+    line = f"{day}: {len(good)} of {len(rows)} series, {size / 1e6:.1f} MB, {(time.time() - t0) / 60:.0f} min"
+    fd.log(line)
+    told.append(line)
+    problems += [f"   NOT PUBLISHED {day} {r['series']}: {r.get('detail')}" for r in rows if not r.get("published")]
+    return told, problems
 
 
 def withdraw_stale(day, made):
@@ -521,10 +541,11 @@ def main():
     if a.plan:
         files, total = listing(), 0
         st = fd.load_state()
+        todo = set(rebuild_days(files, st, a.until, a.since)) if a.rebuild else None   # as a run would choose
         for d in old_days(files, *((a.until, a.since) if a.rebuild else (None, None))):
             s = buildable(files, d)
             gb = sum(f[1] for x in s for f in files[d][x].values()) / 1e9
-            done = done_already(st, d, a.rebuild)
+            done = d not in todo if a.rebuild else done_already(st, d, False)
             total += 0 if done else gb
             print(f"{d}  {len(s):>2} series  {gb:5.2f} GB" + ("  done" if done else ""))
         print(f"{len(old_days(files, *((a.until, a.since) if a.rebuild else (None, None))))} days, {total:.0f} GB still to read")

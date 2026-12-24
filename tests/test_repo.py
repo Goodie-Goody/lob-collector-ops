@@ -77,7 +77,7 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
     assert list(tmp_path.iterdir()) == []                              # nothing made
 
 
-def _setup_with_stubs(tmp_path, busy, timer="inactive", args=()):
+def _setup_with_stubs(tmp_path, busy, timer="inactive", args=(), state="active"):
     """setup.sh against stand-ins: systemctl answers as told, sudo runs only systemctl, and
     anything that would install (a venv, pip, a write under /etc) fails at once, offline."""
     bin_ = tmp_path / "bin"
@@ -88,7 +88,7 @@ def _setup_with_stubs(tmp_path, busy, timer="inactive", args=()):
         (bin_ / name).write_text("#!/bin/sh\n" + body)
         (bin_ / name).chmod(0o755)
     stub("systemctl", f'echo "systemctl $*" >> {log}\ncase "$*" in '
-                      f'"is-active lob-features.timer") echo {timer};; *{busy or "nothing-busy"}*) echo active;; '
+                      f'"is-active lob-features.timer") echo {timer};; *{busy or "nothing-busy"}*) echo {state};; '
                       f'show*) echo inactive;; esac\n')
     stub("sudo", f'case "$1" in systemctl) shift; exec {bin_}/systemctl "$@" ;; esac\n'
                  f'shift; echo "sudo $*" >> {log}; exit 98\n')
@@ -103,9 +103,10 @@ def _setup_with_stubs(tmp_path, busy, timer="inactive", args=()):
 
 @pytest.mark.parametrize("args", [[], ["--old-on"], ["--rebuild-on", "2026-12-23"], ["--on"]])
 @pytest.mark.parametrize("busy", ["lob-features-rebuild", "lob-features-old", "lob-features.service"])
-def test_setup_changes_nothing_under_a_features_job_that_is_running(tmp_path, args, busy):
+@pytest.mark.parametrize("state", ["active", "activating", "deactivating"])
+def test_setup_changes_nothing_under_a_features_job_that_is_running(tmp_path, args, busy, state):
     """Not even a job waiting to restart: its package and scripts would change under it."""
-    r, calls, home = _setup_with_stubs(tmp_path, busy, args=args)
+    r, calls, home = _setup_with_stubs(tmp_path, busy, args=args, state=state)
     assert r.returncode != 0 and "stop it first" in r.stdout + r.stderr, r.stdout + r.stderr
     assert not any(c.startswith(("python3", "sudo")) for c in calls), calls      # nothing installed or written
     assert list(home.iterdir()) == []
@@ -128,3 +129,8 @@ def test_the_rebuild_unit_is_not_restarted_after_bad_dates():
     setup = (OPS / "features" / "setup.sh").read_text()
     unit = setup[setup.index("lob-features-rebuild.service >/dev/null <<UNIT"):]
     assert "RestartPreventExitStatus=2" in unit[:unit.index("\nUNIT")]
+
+
+def test_bad_rebuild_dates_are_refused_before_the_unit_is_replaced():
+    setup = (OPS / "features" / "setup.sh").read_text()
+    assert setup.index("--plan >/dev/null") < setup.index("lob-features-rebuild.service >/dev/null <<UNIT")

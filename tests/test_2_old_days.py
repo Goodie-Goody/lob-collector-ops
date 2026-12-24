@@ -3,6 +3,7 @@ Runs after test_1, whose files it is compared with."""
 import json
 from datetime import date
 import os
+import shutil
 import signal
 import sys
 
@@ -423,3 +424,87 @@ def test_a_manual_build_of_a_recent_day_builds_it_and_leaves_no_partial(world, m
     assert ran == [sid] and not (fd.WORK / "quality" / f"{day}.partial.json").exists()
     fd.cleanup(day)
     assert not fd.built_mark(sid, day).exists()                         # the record goes with the day
+
+
+# ── CodeRabbit on 4715a74 ───────────────────────────────────────────────────
+
+def test_an_earlier_record_is_not_taken_for_a_new_build_that_stopped(world, monkeypatch, tmp_path):
+    import subprocess as sp
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_stale_mark")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    _built(fd, sid, day)                                                 # an earlier build and its record
+
+    def replaced_then_killed(*a, **k):                                   # new files written, no record yet
+        fd.paths(sid, day)["features"].write_bytes(b"new")
+        return sp.CompletedProcess(a[0], -9, "", "")
+    monkeypatch.setattr(fd.subprocess, "run", replaced_then_killed)
+    row = fd.run_series(sid, day)
+    assert row["status"] == "error" and not fd.built_mark(sid, day).exists()
+
+
+def test_a_later_build_by_hand_replaces_the_saved_row(world, monkeypatch, tmp_path):
+    """A --no-upload build since withheld the series: its own record, not the saved row, counts."""
+    import pytest
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_hand")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    partial = fd.WORK / "quality" / f"{day}.partial.json"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_text(json.dumps({sid: {"series": sid, "status": "ok", "published": True}}))
+    _built(fd, sid, day)
+    fd.built_mark(sid, day).write_text(json.dumps({"series": sid, "status": "ok", "published": False,
+                                                    "detail": "withheld: no valid order book"}))
+    monkeypatch.setattr(fd, "run_series", lambda *a: pytest.fail("built again"))
+    monkeypatch.setattr(fd.csv, "DictWriter", lambda *a, **k: type("W", (), {"writeheader": lambda s: 0,
+                                                                         "writerows": lambda s, r: 0})())
+    assert fd.build_day(day, series=[sid])[0]["published"] is False
+
+
+def test_the_plan_shows_what_a_rebuild_would_build_and_changes_nothing(world, monkeypatch, tmp_path):
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_plan")
+    days = DAYS[:3]
+    files = {d: {sid: {"depth": 1, "trades": 1} for sid in SERIES} for d in days}
+    st = {"done": {str(d): {"package": od.package_version()} for d in days[:2]}}
+    keep = od.fd.WORK / "quality" / f"{days[0]}.partial.json"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text("{}")
+    assert od.rebuild_days(files, st, days[2] + (days[1] - days[0]), None) == days   # rewound, as a run would
+    assert keep.exists()                                                # and nothing deleted
+
+
+def test_an_older_stretch_is_checked_again_when_it_is_reached(world, monkeypatch, tmp_path):
+    """A newer stretch built first can replace the raw hours an older one's resumed day needs:
+    that stretch is then built from its start, not resumed."""
+    import pytest
+    from datetime import timedelta
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_recheck")
+    fd = od.fd
+    old = [DAYS[0] - timedelta(days=10 - i) for i in range(3)]          # 4, 5, 6 Dec: two done
+    new = [DAYS[0]]                                                     # 14 Dec, not done
+    files = {d: {sid: {"depth": 1, "trades": 1} for sid in SERIES} for d in old + new}
+    st = {"done": {str(d): {"package": od.package_version()} for d in old[:2]}}
+    monkeypatch.setattr(fd, "load_state", lambda: st)
+    fd.WORK.mkdir(parents=True, exist_ok=True)
+    (fd.WORK / "package").write_text(od.work_key(rebuild=True))        # this package's work: kept
+    for sid in SERIES:                                                  # old[1]'s carry-over is there at first
+        p = fd.paths(sid, old[1])
+        for x in (p["book_state"], p["extra_state"]):
+            x.parent.mkdir(parents=True, exist_ok=True)
+            x.write_bytes(b"x")
+        (fd.raw_dirs(sid)["trades"] / str(old[1])).mkdir(parents=True, exist_ok=True)
+    built = []
+
+    def build_day(day, **k):
+        built.append(day)
+        if day == new[0]:                                               # as a stretch start does: raw dirs replaced
+            for sid in SERIES:
+                shutil.rmtree(fd.raw_dirs(sid)["trades"], ignore_errors=True)
+            return [{"series": s, "status": "ok", "published": True} for s in SERIES]
+        raise KeyboardInterrupt
+    monkeypatch.setattr(fd, "build_day", build_day)
+    for name in ("stage", "save_state", "cleanup"):
+        monkeypatch.setattr(fd, name, lambda *a, **k: [])
+    monkeypatch.setattr(fd, "upload", lambda *a: 0)
+    monkeypatch.setattr(od, "withdraw_stale", lambda *a: [])
+    with pytest.raises(KeyboardInterrupt):
+        od.run_all(files, lambda s, b: None, until=DAYS[1])
+    assert built == [new[0], old[0]]                                    # not old[2]: it can't carry on now

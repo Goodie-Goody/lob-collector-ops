@@ -209,6 +209,7 @@ def run_series(sid, day):
     killed for using too much does not take the others with it."""
     res = WORK / "result.json"
     res.unlink(missing_ok=True)
+    built_mark(sid, day).unlink(missing_ok=True)   # an earlier build's record isn't this one's
     p = subprocess.run([sys.executable, __file__, "--one", sid, "--day", str(day)], capture_output=True, text=True,
                        env={**os.environ, "POLARS_MAX_THREADS": "1", "MAIC_TMPDIR": str(WORK)})
     if res.exists():
@@ -233,16 +234,18 @@ def build_day(day, only=None, series=None, prepare=None):
     rows = json.loads(partial.read_text()) if partial.exists() and not only else {}
     for sid in only or series or find_series(SRC):
         built = all(p.exists() for p in paths(sid, day).values())
-        if rows.get(sid, {}).get("status") == "ok" and built:
+        if not only and built and built_mark(sid, day).exists():
+            # the files' own record is the truth about them: a build that stopped before it was
+            # written down here, or one done since (by hand, say), replaces what was saved
+            r = json.loads(built_mark(sid, day).read_text())
+            if rows.get(sid) != r:
+                rows[sid] = r
+                log(f"{sid:<26} {r['status']:<7} (from its own record)")
+                tmp = partial.with_suffix(".tmp")
+                tmp.write_text(json.dumps(rows))
+                tmp.replace(partial)
             continue
-        if not only and rows.get(sid, {}).get("status") != "ok" and built and built_mark(sid, day).exists():
-            # built (perhaps after an earlier attempt failed), but stopped before it was
-            # written down here: take its own record
-            r = rows[sid] = json.loads(built_mark(sid, day).read_text())
-            log(f"{sid:<26} {r['status']:<7} (built before the stop)")
-            tmp = partial.with_suffix(".tmp")
-            tmp.write_text(json.dumps(rows))
-            tmp.replace(partial)
+        if rows.get(sid, {}).get("status") == "ok" and built:
             continue
         if prepare:
             prepare(sid, day)
