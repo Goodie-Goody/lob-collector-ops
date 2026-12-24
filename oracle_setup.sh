@@ -36,7 +36,7 @@ mkdir -p "$APP"/{data,logs}
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[fast]==$PKG_VERSION" "huggingface_hub>=0.25"
 
 echo "== 4/6 Collector files from the repo"
-cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/series.json" "$APP/"
+cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/series.json" "$REPO/collector/reboot_if_needed.sh" "$APP/"
 cp "$REPO/collector/maintenance.json" "$APP/maintenance.new" && mv "$APP/maintenance.new" "$APP/maintenance.json"     # in one go: the health check may be reading it
 mkdir -p "$HOME_DIR/tools"
 cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
@@ -124,6 +124,29 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 
+# Reboot when Ubuntu needs one (new kernel, say), early morning after the nightly jobs and
+# only when none is running: see collector/reboot_if_needed.sh.
+sudo tee /etc/systemd/system/lob-reboot.service >/dev/null <<UNIT
+[Unit]
+Description=Reboot for system updates if needed and no upload or features job is running
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $APP/reboot_if_needed.sh
+UNIT
+
+sudo tee /etc/systemd/system/lob-reboot.timer >/dev/null <<UNIT
+[Unit]
+Description=Check at 05:07 UTC whether a reboot for updates is due
+
+[Timer]
+OnCalendar=*-*-* 05:07:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 sudo systemctl daemon-reload
 # Stop groups that are no longer in series.json.
 for unit in $(systemctl list-units --all --plain --no-legend 'lob-collector@*' | awk '{print $1}'); do
@@ -143,6 +166,8 @@ for g in $COLLECTOR_GROUPS; do
   echo "   restarted $g ($n)"
 done
 sudo systemctl enable -q --now lob-health.timer
+sudo systemctl enable -q --now lob-reboot.timer
+echo "   reboot for updates: when needed, 05:07 UTC, never during a nightly job"
 if [ -f "$APP/hf_token" ]; then
   sudo systemctl enable -q --now lob-upload.timer
   echo "   daily upload: on (00:30 UTC)"

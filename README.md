@@ -10,6 +10,7 @@ It runs on one small Arm server (Oracle Cloud, Ubuntu 24.04): 41 series from 8 f
 | Every 5 minutes | Health check | `collector/check_health.py` |
 | 00:30 | Raw upload: merge the day, check it, publish it | `collector/upload_daily.py` |
 | 01:15 | Features: wait for the raw upload, build, check, publish | `features/features_daily.py` |
+| 05:07 | Reboot, only if Ubuntu needs one for updates and no upload or features job is running | `collector/reboot_if_needed.sh` |
 | The rest of the day, for now | Features for the days before 16 Dec 2026 | `features/old_days.py` |
 
 The recorder comes first: no other job ever stops or restarts it, and the features jobs run at the lowest priority. Files are written every 2 minutes, and each group is its own process (`lob-collector@GROUP`), so trouble in one leaves the rest alone.

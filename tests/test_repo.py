@@ -75,3 +75,34 @@ def test_rebuild_dates_are_checked_before_anything_is_installed(tmp_path, args, 
                        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
     assert r.returncode != 0 and why in r.stdout + r.stderr
     assert list(tmp_path.iterdir()) == []                              # nothing made
+
+
+@pytest.mark.parametrize("needed,busy,reboots", [(False, "", False), (True, "lob-upload", False),
+                                                 (True, "lob-features-rebuild", False), (True, "", True)])
+def test_reboots_only_when_needed_and_no_job_is_running(tmp_path, needed, busy, reboots):
+    flag = tmp_path / "reboot-required"
+    if needed:
+        flag.write_text("*** System restart required ***\n")
+        (tmp_path / "reboot-required.pkgs").write_text("linux-image-7.0.0-1020-oracle\ndbus\ndbus\n")
+    log = tmp_path / "calls"
+    fake = tmp_path / "systemctl"
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in *{busy or "nothing-busy"}*) echo activating;; '
+                    f'show*) echo inactive;; esac\n')
+    fake.chmod(0o755)
+    r = subprocess.run(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], capture_output=True, text=True,
+                       env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
+                            "PATH": "/usr/bin:/bin"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = log.read_text().splitlines() if log.exists() else []
+    assert ("reboot" in calls) is reboots, (calls, r.stdout)
+    if reboots:
+        assert "linux-image" in r.stdout
+
+
+def test_the_reboot_timer_runs_after_the_nightly_jobs_and_never_catches_up_at_boot():
+    setup = (OPS / "oracle_setup.sh").read_text()
+    timer = setup[setup.index("lob-reboot.timer >/dev/null"):]
+    at = re.search(r"OnCalendar=\*-\*-\* (\d\d):(\d\d):00 UTC", timer)
+    assert at and (3, 0) <= (int(at.group(1)), int(at.group(2))) < (12, 0)   # after upload 00:30 and features 01:15
+    assert "Persistent=false" in timer[:400]                              # a missed morning is not made up at boot
+    assert "reboot_if_needed.sh" in setup and "enable -q --now lob-reboot.timer" in setup
