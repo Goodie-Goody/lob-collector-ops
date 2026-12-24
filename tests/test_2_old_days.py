@@ -265,11 +265,12 @@ def test_compare_takes_a_series_written_the_exchanges_way_and_a_short_published_
 
 
 def test_compare_says_a_network_error_is_a_failure_not_nothing_published(world, monkeypatch, tmp_path):
-    import huggingface_hub
+    import types
     od = _old_days(world, monkeypatch, tmp_path, "old_days_net")
 
     def down(*a, **k):
         raise ConnectionError("no network")
-    monkeypatch.setattr(huggingface_hub, "hf_hub_download", down)
+    # a Hugging Face whose every download fails, whatever is installed here
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=down))
     monkeypatch.setattr(od.time, "sleep", lambda s: None)
     assert od.compare({}, DAYS[2], [SERIES[0]]) == 1
