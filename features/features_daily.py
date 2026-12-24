@@ -123,6 +123,14 @@ def build_one(sid, day):
         for p in now.values():
             p.unlink(missing_ok=True)
     row.update({k: stats[k] for k in ("contract_size", "not_trades_dropped", "repeated_trades_dropped") if k in stats})
+    if r["status"] != "ok":
+        return row               # keep yesterday's hours: a retry of this day must carry on from them
+    # Say it is built before yesterday's hours are deleted below: killed after that, a restart
+    # takes this record instead of building the series again without them.
+    mark = built_mark(sid, day)
+    tmp = mark.with_suffix(".tmp")
+    tmp.write_text(json.dumps(row))
+    tmp.replace(mark)
     # tomorrow needs today's trades, futures tables and last hour of book; drop the rest
     for d in (dirs["orderbook"], dirs["trades"]):
         for x in d.iterdir() if d.is_dir() else ():
@@ -136,6 +144,10 @@ def build_one(sid, day):
             if x.stem != str(day):
                 x.unlink()
     return row
+
+
+def built_mark(sid, day):
+    return paths(sid, day)["features"].with_name(f"{day}.row.json")
 
 
 def finish(sid, day, path):
@@ -197,11 +209,16 @@ def run_series(sid, day):
     killed for using too much does not take the others with it."""
     res = WORK / "result.json"
     res.unlink(missing_ok=True)
+    built_mark(sid, day).unlink(missing_ok=True)   # an earlier build's record isn't this one's
     p = subprocess.run([sys.executable, __file__, "--one", sid, "--day", str(day)], capture_output=True, text=True,
                        env={**os.environ, "POLARS_MAX_THREADS": "1", "MAIC_TMPDIR": str(WORK)})
     if res.exists():
         return json.loads(res.read_text())
-    for x in paths(sid, day).values():
+    if built_mark(sid, day).exists() and all(x.exists() for x in paths(sid, day).values()):
+        # built and recorded, then stopped before it reported back: the day before's raw hours
+        # may be gone already, so its files and record are kept and used, not built again
+        return json.loads(built_mark(sid, day).read_text())
+    for x in [*paths(sid, day).values(), built_mark(sid, day)]:
         x.unlink(missing_ok=True)
     why = "killed (out of memory?)" if p.returncode < 0 else (p.stderr.strip().splitlines() or ["no output"])[-1]
     return {"series": sid, "day": str(day), "status": "error", "detail": f"exit {p.returncode}: {why}"[:300], "published": False}
@@ -216,16 +233,29 @@ def build_day(day, only=None, series=None, prepare=None):
     partial = qdir / f"{day}.partial.json"     # lets an interrupted day continue
     rows = json.loads(partial.read_text()) if partial.exists() and not only else {}
     for sid in only or series or find_series(SRC):
-        if rows.get(sid, {}).get("status") == "ok" and all(p.exists() for p in paths(sid, day).values()):
+        built = all(p.exists() for p in paths(sid, day).values())
+        if not only and built and built_mark(sid, day).exists():
+            # the files' own record is the truth about them: a build that stopped before it was
+            # written down here, or one done since (by hand, say), replaces what was saved
+            r = json.loads(built_mark(sid, day).read_text())
+            if rows.get(sid) != r:
+                rows[sid] = r
+                log(f"{sid:<26} {r['status']:<7} (from its own record)")
+                tmp = partial.with_suffix(".tmp")
+                tmp.write_text(json.dumps(rows))
+                tmp.replace(partial)
             continue
+        # files with no record of their own are a build that stopped half way (a build removes
+        # the earlier record before it starts): a saved row no longer describes them, so build
         if prepare:
             prepare(sid, day)
         r = rows[sid] = run_series(sid, day)
         log(f"{sid:<26} {r['status']:<7} valid {r.get('book_valid')}  outage {r.get('outage_s')} s  "
             f"{r.get('seconds')} s  {r.get('peak_mb')} MB  {r.get('detail', '')}")
-        tmp = partial.with_suffix(".tmp")         # in one step: a crash must not leave half a file
-        tmp.write_text(json.dumps(rows))
-        tmp.replace(partial)
+        if not only:                              # a build of chosen series is not the day's record
+            tmp = partial.with_suffix(".tmp")     # in one step: a crash must not leave half a file
+            tmp.write_text(json.dumps(rows))
+            tmp.replace(partial)
     if only:
         return [rows[s] for s in only]
     rows = [rows[s] for s in sorted(rows)]
@@ -347,6 +377,9 @@ def cleanup(day):
             if p.name.split(".")[0] < cut:
                 p.unlink()
     for p in (WORK / "quality").glob("*.partial.json"):
+        if p.name[:10] <= str(day):
+            p.unlink()
+    for p in (WORK / "features").glob("*/*.row.json"):          # a finished day's own records go with it
         if p.name[:10] <= str(day):
             p.unlink()
 
