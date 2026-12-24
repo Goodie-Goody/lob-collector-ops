@@ -137,10 +137,10 @@ UNIT
 
 sudo tee /etc/systemd/system/lob-reboot.timer >/dev/null <<UNIT
 [Unit]
-Description=Check at 05:07 UTC whether a reboot for updates is due
+Description=Check on Sundays at 05:07 UTC whether a reboot for updates is due (at most one a week)
 
 [Timer]
-OnCalendar=*-*-* 05:07:00 UTC
+OnCalendar=Sun *-*-* 05:07:00 UTC
 Persistent=false
 
 [Install]
@@ -167,7 +167,7 @@ for g in $COLLECTOR_GROUPS; do
 done
 sudo systemctl enable -q --now lob-health.timer
 sudo systemctl enable -q --now lob-reboot.timer
-echo "   reboot for updates: when needed, 05:07 UTC, never during a nightly job"
+echo "   reboot for updates: when needed, Sundays 05:07 UTC, never during a nightly job"
 if [ -f "$APP/hf_token" ]; then
   sudo systemctl enable -q --now lob-upload.timer
   echo "   daily upload: on (00:30 UTC)"

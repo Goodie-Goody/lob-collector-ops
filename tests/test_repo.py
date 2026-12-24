@@ -102,7 +102,7 @@ def test_reboots_only_when_needed_and_no_job_is_running(tmp_path, needed, busy, 
 def test_the_reboot_timer_runs_after_the_nightly_jobs_and_never_catches_up_at_boot():
     setup = (OPS / "oracle_setup.sh").read_text()
     timer = setup[setup.index("lob-reboot.timer >/dev/null"):]
-    at = re.search(r"OnCalendar=\*-\*-\* (\d\d):(\d\d):00 UTC", timer)
+    at = re.search(r"OnCalendar=Sun \*-\*-\* (\d\d):(\d\d):00 UTC", timer)      # weekly: at most one gap a week
     assert at and (3, 0) <= (int(at.group(1)), int(at.group(2))) < (12, 0)   # after upload 00:30 and features 01:15
     assert "Persistent=false" in timer[:400]                              # a missed morning is not made up at boot
     assert "reboot_if_needed.sh" in setup and "enable -q --now lob-reboot.timer" in setup
