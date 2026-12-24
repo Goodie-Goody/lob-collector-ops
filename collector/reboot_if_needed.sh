@@ -16,6 +16,11 @@ LOCK=${JOBS_LOCK:-$APP/jobs.lock}   # each protected job holds it shared while i
 exec 9<"$LOCK" || { echo "no $LOCK: not rebooting this week"; exit 0; }
 flock -n -x 9 || { echo "a job holds $LOCK: not rebooting this week"; exit 0; }
 for unit in lob-upload lob-features lob-features-old lob-features-rebuild; do
+  # an installed unit that doesn't take the lock (set up before it existed) could start under
+  # the reboot: run oracle_setup.sh and features/setup.sh again first
+  if def=$("$SYSTEMCTL" cat "$unit.service" 2>/dev/null) && ! grep -q "^ExecStart=/usr/bin/flock -s " <<<"$def"; then
+    echo "$unit doesn't take $LOCK yet (set up again to fix): not rebooting this week"; exit 0
+  fi
   # only an answer that says it is not running counts; systemd says "inactive" for a unit that
   # isn't installed, so a machine without the features jobs still works
   state=$("$SYSTEMCTL" show -p ActiveState --value "$unit.service" 2>/dev/null) || state="(no answer)"

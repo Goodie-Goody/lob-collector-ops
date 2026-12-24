@@ -88,7 +88,7 @@ def _reboot(tmp_path, needed=True, busy="", broken="", hold=False):
     lock.touch()
     log = tmp_path / "calls"
     fake = tmp_path / "systemctl"
-    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in *{broken or "nothing-broken"}*) exit 1;; '
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in cat*) exit 1;; *{broken or "nothing-broken"}*) exit 1;; '
                     f'*{busy or "nothing-busy"}*) echo activating;; show*) echo inactive;; esac\n')
     fake.chmod(0o755)
     held = open(lock)
@@ -140,3 +140,46 @@ def test_the_reboot_timer_runs_after_the_nightly_jobs_and_never_catches_up_at_bo
     assert at and (3, 0) <= (int(at.group(1)), int(at.group(2))) < (12, 0)   # after upload 00:30 and features 01:15
     assert "Persistent=false" in timer[:400]                              # a missed morning is not made up at boot
     assert "reboot_if_needed.sh" in setup and "enable -q --now lob-reboot.timer" in setup
+
+
+def test_an_existing_rebuild_unit_is_moved_under_the_lock_with_its_dates_and_not_started(tmp_path):
+    """An update without --rebuild-on rewrites a rebuild unit made before the lock, so a reboot
+    can't run under it, and leaves it as it was otherwise: same dates, not started."""
+    units, home, bin_ = tmp_path / "units", tmp_path / "home", tmp_path / "bin"
+    for d in (units, home / "features" / "venv" / "bin", home / "collector", bin_):
+        d.mkdir(parents=True)
+    (units / "lob-features-rebuild.service").write_text(
+        "[Service]\nExecStart=/x/venv/bin/python /x/old_days.py --rebuild --until 2026-12-24 --since 2026-12-07\n")
+    log = tmp_path / "calls"
+    for name, body in (("systemctl", f'echo "systemctl $*" >> {log}\ncase "$*" in show*) echo inactive;; esac\n'),
+                       ("sudo", f'echo "sudo $*" >> {log}\nexec "$@"\n')):
+        (bin_ / name).write_text("#!/bin/sh\n" + body)
+        (bin_ / name).chmod(0o755)
+    pip = home / "features" / "venv" / "bin" / "pip"
+    pip.write_text("#!/bin/sh\nexit 0\n")                               # nothing is installed for real
+    pip.chmod(0o755)
+    r = subprocess.run(["bash", str(OPS / "features" / "setup.sh")], capture_output=True, text=True,
+                       env={"HOME": str(home), "UNIT_DIR": str(units), "PATH": f"{bin_}:/usr/bin:/bin"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    unit = (units / "lob-features-rebuild.service").read_text()
+    start = next(x for x in unit.splitlines() if x.startswith("ExecStart="))
+    assert start.startswith("ExecStart=/usr/bin/flock -s ") and start.endswith("--until 2026-12-24 --since 2026-12-07")
+    assert not any("lob-features-rebuild" in c and ("enable" in c or "start" in c) for c in log.read_text().splitlines())
+
+
+def test_the_reboot_refuses_while_a_job_unit_does_not_take_the_lock(tmp_path):
+    """A machine never set up again since the lock came: its old units would run unlocked."""
+    import fcntl  # noqa: F401  (same helper as the other reboot tests)
+    flag = tmp_path / "reboot-required"
+    flag.write_text("x\n")
+    lock = tmp_path / "jobs.lock"
+    lock.touch()
+    log = tmp_path / "calls"
+    fake = tmp_path / "systemctl"
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in "cat lob-features-old.service") '
+                    f'echo "ExecStart=/x/venv/bin/python /x/old_days.py";; cat*) exit 1;; show*) echo inactive;; esac\n')
+    fake.chmod(0o755)
+    r = subprocess.run(["bash", str(OPS / "collector" / "reboot_if_needed.sh")], capture_output=True, text=True,
+                       env={"REBOOT_FLAG": str(flag), "SYSTEMCTL": str(fake), "APP": str(tmp_path / "app"),
+                            "JOBS_LOCK": str(lock), "PATH": "/usr/bin:/bin"}, timeout=30)
+    assert "reboot" not in log.read_text().splitlines() and "lob-features-old" in r.stdout, r.stdout

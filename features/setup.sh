@@ -12,6 +12,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
+UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
 PKG_VERSION=0.14.1
 
 if [ "${1:-}" = "--off" ]; then sudo systemctl disable --now lob-features.timer; echo "nightly features: off"; exit 0; fi
@@ -52,7 +53,7 @@ touch "$HOME/collector/jobs.lock"   # held shared by each job; a reboot for upda
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[features]==$PKG_VERSION" "huggingface_hub>=0.25"
 cp "$HERE/features_daily.py" "$HERE/old_days.py" "$HERE/schema.json" "$APP/"
 
-sudo tee /etc/systemd/system/lob-features.service >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features.service >/dev/null <<UNIT
 [Unit]
 Description=Nightly order-book features for Hugging Face
 After=network-online.target
@@ -75,7 +76,7 @@ OOMPolicy=continue
 OOMScoreAdjust=900
 TimeoutStartSec=infinity
 UNIT
-sudo tee /etc/systemd/system/lob-features.timer >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features.timer >/dev/null <<UNIT
 [Unit]
 Description=Build yesterday's features after the raw upload (the job itself waits for it)
 
@@ -86,7 +87,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-sudo tee /etc/systemd/system/lob-features-old.service >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features-old.service >/dev/null <<UNIT
 [Unit]
 Description=Features for the old days, from the raw files on Hugging Face (pauses for the nightly jobs)
 After=network-online.target
@@ -113,8 +114,16 @@ OOMScoreAdjust=950
 [Install]
 WantedBy=multi-user.target
 UNIT
+# A rebuild unit written before the shared lock (or by any older version of this script) is
+# written again with the lock, keeping its dates, and left as it is otherwise: not started.
+MIGRATE=""
+if [ -z "$UNTIL" ] && [ -f "$UNIT_DIR/lob-features-rebuild.service" ]; then
+  ARGS=$(sed -n 's/^ExecStart=.*old_days\.py --rebuild --until \([0-9-]*\)\( --since \([0-9-]*\)\)\{0,1\}$/\1 \3/p' \
+         "$UNIT_DIR/lob-features-rebuild.service")
+  if [ -n "$ARGS" ]; then read -r UNTIL SINCE <<<"$ARGS"; MIGRATE=1; fi
+fi
 if [ -n "$UNTIL" ]; then
-sudo tee /etc/systemd/system/lob-features-rebuild.service >/dev/null <<UNIT
+sudo tee $UNIT_DIR/lob-features-rebuild.service >/dev/null <<UNIT
 [Unit]
 Description=Rebuild and republish the features of every day before $UNTIL${SINCE:+ from $SINCE} (pauses for the nightly jobs)
 After=network-online.target
@@ -144,7 +153,9 @@ WantedBy=multi-user.target
 UNIT
 fi
 sudo systemctl daemon-reload
-if [ -n "$UNTIL" ]; then
+if [ -n "$MIGRATE" ]; then
+  echo "rebuild unit updated to take the shared lock (dates kept: --until $UNTIL${SINCE:+ --since $SINCE}); not started"
+elif [ -n "$UNTIL" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
   if systemctl is-active -q lob-features-old.service; then echo "the old-days job is still running: stop it first (--old-off)"; exit 1; fi
   sudo systemctl enable -q --now lob-features-rebuild.service
