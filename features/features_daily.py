@@ -245,8 +245,8 @@ def build_day(day, only=None, series=None, prepare=None):
                 tmp.write_text(json.dumps(rows))
                 tmp.replace(partial)
             continue
-        if rows.get(sid, {}).get("status") == "ok" and built:
-            continue
+        # files with no record of their own are a build that stopped half way (a build removes
+        # the earlier record before it starts): a saved row no longer describes them, so build
         if prepare:
             prepare(sid, day)
         r = rows[sid] = run_series(sid, day)

@@ -508,3 +508,56 @@ def test_an_older_stretch_is_checked_again_when_it_is_reached(world, monkeypatch
     with pytest.raises(KeyboardInterrupt):
         od.run_all(files, lambda s, b: None, until=DAYS[1])
     assert built == [new[0], old[0]]                                    # not old[2]: it can't carry on now
+
+
+def test_a_saved_row_is_not_trusted_once_a_later_build_stopped_half_way(world, monkeypatch, tmp_path):
+    """A full day left an ok row and its record. A build by hand then removed the record (as it
+    does first), replaced the files, and both it and the job above it were killed, so nothing
+    tidied up after it. The saved row no longer describes those files."""
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_both")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    partial = fd.WORK / "quality" / f"{day}.partial.json"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_text(json.dumps({sid: {"series": sid, "status": "ok", "published": True}}))
+    _built(fd, sid, day)                                                 # the full day's build and record
+    fd.built_mark(sid, day).unlink()                                     # the build by hand, as it starts
+    fd.paths(sid, day)["features"].write_bytes(b"half")                  # ...writes, and is killed with its job
+    ran = []
+    monkeypatch.setattr(fd, "run_series", lambda s, d: ran.append(s) or {"series": s, "status": "ok", "published": True})
+    monkeypatch.setattr(fd.csv, "DictWriter", lambda *a, **k: type("W", (), {"writeheader": lambda s: 0,
+                                                                         "writerows": lambda s, r: 0})())
+    rows = fd.build_day(day, series=[sid])
+    assert ran == [sid] and rows[0]["status"] == "ok"                     # built again, not the old row
+
+
+def test_a_build_killed_while_its_job_lives_is_tidied_away(world, monkeypatch, tmp_path):
+    """The other half: if only the build is killed, the job above it removes its half-written
+    files, so nothing half-built is ever taken for built."""
+    import subprocess as sp
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_tidy")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    _built(fd, sid, day)
+
+    def replaced_then_killed(*a, **k):
+        fd.paths(sid, day)["features"].write_bytes(b"half")
+        return sp.CompletedProcess(a[0], -9, "", "")
+    monkeypatch.setattr(fd.subprocess, "run", replaced_then_killed)
+    assert fd.run_series(sid, day)["status"] == "error"
+    assert not any(p.exists() for p in fd.paths(sid, day).values()) and not fd.built_mark(sid, day).exists()
+
+
+def test_a_series_with_files_but_no_record_is_built_again(world, monkeypatch, tmp_path):
+    od = _old_days(world, monkeypatch, tmp_path, "old_days_norecord")
+    fd, sid, day = od.fd, SERIES[0], DAYS[1]
+    partial = fd.WORK / "quality" / f"{day}.partial.json"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_text(json.dumps({sid: {"series": sid, "status": "ok", "published": True}}))
+    for p in fd.paths(sid, day).values():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    ran = []
+    monkeypatch.setattr(fd, "run_series", lambda s, d: ran.append(s) or {"series": s, "status": "ok", "published": True})
+    monkeypatch.setattr(fd.csv, "DictWriter", lambda *a, **k: type("W", (), {"writeheader": lambda s: 0,
+                                                                         "writerows": lambda s, r: 0})())
+    fd.build_day(day, series=[sid])
+    assert ran == [sid]
