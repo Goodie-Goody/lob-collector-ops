@@ -7,8 +7,10 @@
 #   bash ~/ops/features/setup.sh --old-on  also build the old days, in the background (--old-off: stop)
 #   bash ~/ops/features/setup.sh --rebuild-on 2026-12-23 [2026-12-07]
 #                                           rebuild and republish every day before the first date (and
-#                                           from the second, if given), in the background, after a
-#                                           package change (--rebuild-off: stop)
+#                                           from the second, if given: the first day of a stretch of
+#                                           recording), in the background, after a package change
+#                                           (--rebuild-off: stop)
+# Nothing is installed while a features job is running or waiting to restart: stop it first.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP=$HOME/features
@@ -38,13 +40,25 @@ except ValueError as e:
 if since and since >= until:
     sys.exit("the first day to rebuild must be before the first day NOT rebuilt")
 PY
-  # a rebuild already running keeps the dates it was started with: refuse to change them under it
-  WANT="old_days.py --rebuild --until $UNTIL${SINCE:+ --since $SINCE}"
-  if systemctl is-active -q lob-features-rebuild.service \
-     && ! systemctl cat lob-features-rebuild.service 2>/dev/null | grep -q -- "${WANT}\$"; then
-    echo "a rebuild is running with other dates: stop it first (--rebuild-off)"; exit 1
-  fi
 fi
+
+# The nightly timer is held off while this runs, so it can't start the job against a venv and
+# scripts being changed; it is switched back on when this ends, however it ends.
+if [ "$(systemctl is-active lob-features.timer 2>/dev/null || true)" = active ]; then
+  sudo systemctl stop lob-features.timer
+  trap 'sudo systemctl start lob-features.timer' EXIT
+fi
+# Nothing is installed or copied under a features job that is running, or waiting to start
+# again after a failure (systemd's "activating"): its package and scripts would change under it.
+for unit in lob-features lob-features-old lob-features-rebuild; do
+  state=$(systemctl show -p ActiveState --value "$unit.service" 2>/dev/null || true)
+  case "$state" in
+    active|activating|deactivating|reloading)
+      case "$unit" in lob-features) how="sudo systemctl stop lob-features.service, or wait for tonight's run to end";; lob-features-old) how="--old-off";; *) how="--rebuild-off";; esac
+      echo "$unit.service is $state: stop it first ($how), so its package and scripts don't change under it"
+      exit 1;;
+  esac
+done
 
 mkdir -p "$APP"
 mkdir -p "$HOME/collector"; touch "$HOME/collector/jobs.lock"   # held shared by each job; a reboot for updates takes it exclusive
@@ -125,6 +139,12 @@ if [ -z "$UNTIL" ] && [ -f "$UNIT_DIR/lob-features-rebuild.service" ]; then
          "$UNIT_DIR/lob-features-rebuild.service")
   if [ -n "$ARGS" ]; then read -r UNTIL SINCE <<<"$ARGS"; MIGRATE=1; fi
 fi
+# new dates the rebuild would refuse (a --since inside a stretch) are refused here, before its
+# unit is replaced: a refused run leaves the unit as it was. Dates kept from an existing unit
+# (above) were accepted when it was set up, and only gain the lock.
+if [ -n "$UNTIL" ] && [ -z "$MIGRATE" ] && [ -n "${SINCE:-}" ]; then
+  "$APP/venv/bin/python" "$APP/old_days.py" --rebuild --until "$UNTIL" --since "$SINCE" --plan >/dev/null || exit 1
+fi
 if [ -n "$UNTIL" ]; then
 sudo tee $UNIT_DIR/lob-features-rebuild.service >/dev/null <<UNIT
 [Unit]
@@ -142,6 +162,7 @@ ExecStart=/usr/bin/flock -s $HOME/collector/jobs.lock $APP/venv/bin/python $APP/
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=1h
+RestartPreventExitStatus=2
 Nice=19
 IOSchedulingClass=idle
 CPUQuota=100%
@@ -160,7 +181,6 @@ if [ -n "$MIGRATE" ]; then
   echo "rebuild unit updated to take the shared lock (dates kept: --until $UNTIL${SINCE:+ --since $SINCE}); not started"
 elif [ -n "$UNTIL" ]; then
   [ -f "$HOME/collector/hf_token_features" ] || { echo "no token: run tools/set_features_token.py first"; exit 1; }
-  if systemctl is-active -q lob-features-old.service; then echo "the old-days job is still running: stop it first (--old-off)"; exit 1; fi
   sudo systemctl enable -q --now lob-features-rebuild.service
 fi
 if [ "${1:-}" = "--on" ] || [ "${1:-}" = "--old-on" ]; then
