@@ -120,11 +120,12 @@ never valid, was crossed more than 1% of the time, or sat too far from the trade
 
 ## Changes
 
-* **December 2026: every day rebuilt with crypto-lob-stream 0.14.1.** Outages no longer blank book columns with hindsight
-  (only once a silence has lasted a minute); new column `book_age_s`; days join up exactly at midnight (late trades,
-  order flow after the last second, healing that ends early in the day); no order flow is counted against a book that lost
-  a message; Bybit perpetuals' liquidations count as known while funding or open interest is arriving. The columns shared
-  with the MAIC study on Binance, Bybit and OKX spot are unchanged.
+* **December 2026: every day being rebuilt with crypto-lob-stream 0.14.1.** Days from 23 December are built with it; the
+  days before are being rebuilt now, newest first, and should all be done by 28 December. What changes: outages no
+  longer blank book columns with hindsight (only once a silence has lasted a minute); new column `book_age_s`; days join
+  up exactly at midnight (late trades, order flow after the last second, healing that ends early in the day); no order
+  flow is counted against a book that lost a message; Bybit perpetuals' liquidations count as known while funding or
+  open interest is arriving. The columns shared with the MAIC study on Binance, Bybit and OKX spot are unchanged.
 
 ## How it was checked
 
