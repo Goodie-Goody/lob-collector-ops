@@ -51,7 +51,7 @@ def problems(body):
         for ln in hits:
             if ln.startswith(("- [x]", "- [X]")):
                 continue
-            if not re.search(r"\bn/a\b[\s,.:;-]+\w", ln, re.I):                # n/a, then a reason, however short
+            if not re.search(r"\bn/a\b[\s,.:;-]+[^\s,.:;-]", ln, re.I):       # n/a, then any reason, however short
                 found.append(f"Unticked: '{item} ...'. Tick it, or write 'n/a' and a reason.")
     return found
 

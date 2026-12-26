@@ -3,6 +3,8 @@ against this repository's own template."""
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("check_pr", ROOT / ".github" / "scripts" / "check_pr_description.py")
 check_pr = importlib.util.module_from_spec(spec)
@@ -35,11 +37,11 @@ def _unticked(reason):
     return GOOD.replace("- [x] No tokens, keys or the ntfy topic", f"- [ ] No tokens, keys or the ntfy topic: {reason}", 1)
 
 
-def test_a_short_reason_after_na_is_enough():
-    assert check_pr.problems(_unticked("n/a: docs")) == []
-    assert check_pr.problems(_unticked("n/a, CI")) == []
+@pytest.mark.parametrize("reason", ["n/a: docs", "n/a, CI", "n/a: `docs`", "n/a - (none here)", 'n/a: "x"', "N/A: 3"])
+def test_any_reason_after_na_is_enough(reason):
+    assert check_pr.problems(_unticked(reason)) == []
 
 
-def test_na_with_no_reason_still_fails():
-    assert check_pr.problems(_unticked("n/a"))
-    assert check_pr.problems(_unticked("n/a."))
+@pytest.mark.parametrize("reason", ["n/a", "n/a.", "n/a..", "n/a: ", "n/a - ;"])
+def test_na_with_no_reason_still_fails(reason):
+    assert check_pr.problems(_unticked(reason))
