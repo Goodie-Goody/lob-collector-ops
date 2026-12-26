@@ -9,6 +9,10 @@ import yaml
 WORKFLOWS = sorted((Path(__file__).resolve().parent.parent / ".github" / "workflows").glob("*.yml"))
 
 
+def _load(name):
+    return yaml.safe_load((WORKFLOWS[0].parent / name).read_text())
+
+
 def _write(perms):
     if perms in ("write-all",):
         return ["all"]
@@ -40,3 +44,16 @@ def test_every_action_is_pinned_to_a_commit(wf):
     uses = [s["uses"] for job in yaml.safe_load(wf.read_text())["jobs"].values() for s in job.get("steps", [])
             if "uses" in s]
     assert [u for u in uses if not re.search(r"@[0-9a-f]{40}$", u)] == []
+
+
+def test_the_description_check_runs_as_main_has_it():
+    """On pull_request, GitHub runs the workflow as the pull request has it, so a pull request could
+    change it to pass. pull_request_target runs main's copy, and is safe here only because the job
+    never checks out the pull request: it reads the description and runs main's script."""
+    wf = _load("pr-description.yml")
+    assert set(wf[True]) == {"pull_request_target"}                    # yaml reads "on:" as True
+    for job in wf["jobs"].values():
+        assert job.get("permissions", wf.get("permissions")) == {"contents": "read"}
+        for step in job["steps"]:
+            if "actions/checkout" in step.get("uses", ""):
+                assert step.get("with", {}).get("ref") == "${{ github.event.pull_request.base.sha }}", step

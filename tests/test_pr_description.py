@@ -29,3 +29,17 @@ def test_no_linked_issue_fails():
 
 def test_a_box_left_unticked_without_a_reason_fails():
     assert check_pr.problems(GOOD.replace("- [x] No tokens", "- [ ] No tokens", 1))
+
+
+def _unticked(reason):
+    return GOOD.replace("- [x] No tokens, keys or the ntfy topic", f"- [ ] No tokens, keys or the ntfy topic: {reason}", 1)
+
+
+def test_a_short_reason_after_na_is_enough():
+    assert check_pr.problems(_unticked("n/a: docs")) == []
+    assert check_pr.problems(_unticked("n/a, CI")) == []
+
+
+def test_na_with_no_reason_still_fails():
+    assert check_pr.problems(_unticked("n/a"))
+    assert check_pr.problems(_unticked("n/a."))
