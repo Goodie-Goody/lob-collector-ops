@@ -75,6 +75,11 @@ Edit `dataset/CARD.md`, `DATA_DICTIONARY.md` or `features/CARD.md`, then publish
 
 `tools/backfill_manifests.py` writes checksum lists for days published before there were any. `tools/fix_okx_funding.py` corrected the OKX funding times recorded before crypto-lob-stream 0.12.4.
 
+## Checks against other recordings
+
+The datasets are compared with independent recordings of the same markets. The rules for each comparison
+are written in [docs/](docs/) before its data is downloaded: [second recording](docs/SECOND_RECORDING.md).
+
 ## Notifications
 
 Alerts are **phone notifications through [ntfy](https://ntfy.sh)**, not emails.
