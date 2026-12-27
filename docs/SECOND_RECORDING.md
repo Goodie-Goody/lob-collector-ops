@@ -48,13 +48,21 @@ passes at the highest level it meets.
 
 | | Compared | Close | Sound |
 |---|---|---|---|
-| R1 | 2-bp depth per minute | Spearman ≥ 0.99 and median absolute relative difference ≤ 1% | Spearman ≥ 0.95 and ≤ 5% (spot B1) |
+| R1 | 2-bp depth per minute, `book_depth_2bps_min` (as the spot check) | Spearman ≥ 0.99 and median absolute relative difference ≤ 1% | Spearman ≥ 0.95 and ≤ 5% (spot B1) |
 | R2 | Trades, matched by the exchange's trade id, same price, size and side | ≥ 99.9% of each source's trades are in the other | ≥ 99% |
-| R3 | Trade count and traded size per minute, by exchange time | count Spearman ≥ 0.999; size median absolute relative difference ≤ 0.1% | count ≥ 0.99 (spot B2); size ≤ 1% |
-| R4 | Median quoted spread per minute | the same on ≥ 95% of minutes, within 1 tick on ≥ 99% | within 1 tick on ≥ 95% |
+| R3 | Trade count and traded size (in coins) per minute, from the raw trades, by exchange time | count Spearman ≥ 0.999; size median absolute relative difference ≤ 0.1% | count ≥ 0.99 (spot B2); size ≤ 1% |
+| R4 | Spread at each minute's end, `book_spread_bps_last` | the same on ≥ 95% of minutes, within 1 tick on ≥ 99% | within 1 tick on ≥ 95% |
 | R5 | Funding rate (perpetuals) | each published rate within 1e-8 of the other's at the same time, and every settlement in both | the same, allowing one missed settlement per series |
-| R6 | Open interest (perpetuals), last value per minute | Spearman ≥ 0.995 and median absolute relative difference ≤ 0.1% | Spearman ≥ 0.99 and ≤ 0.5% |
+| R6 | Open interest (perpetuals) in coins, `oi_base` | Spearman ≥ 0.995 and median absolute relative difference ≤ 0.1% | Spearman ≥ 0.99 and ≤ 0.5% |
 | R7 | Liquidations (perpetuals), same side, price and size | ≥ 98% of each source's in the other, within ±1 s | ≥ 90%, within ±2 s |
+
+**Fixed so the choice can't be made after the results.** Every relative difference is symmetric:
+|a − b| divided by the mean of a and b (0 when both are 0), so it is the same whichever recording comes
+first. R4 turns each source's spread into a price with its own `mid_last` (spread in bps × mid ÷ 10,000)
+and compares the two in the exchange's published tick size for that symbol, recorded with the results:
+"the same" is less than half a tick apart, "within 1 tick" is at most one tick apart. R7 doesn't apply
+when neither source has a liquidation in the shared minutes, and the cards say so; when only one has
+any, none are matched, so R7 fails.
 
 The spot comparison met its depth rule with room to spare (Spearman ≥ 0.999, median difference 0),
 which is why "close" asks five times more. Trades are matched one by one where both sources carry the
