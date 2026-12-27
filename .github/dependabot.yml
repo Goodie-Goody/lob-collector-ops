@@ -1,0 +1,13 @@
+# Once a week, one pull request for the GitHub actions, all together; they are pinned to exact
+# commits and Dependabot updates those. Python packages aren't here on purpose: there is no
+# requirements file, and the package version the server runs (PKG_VERSION in features/setup.sh
+# and oracle_setup.sh) is changed by hand, never during a rebuild (which is keyed on it).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

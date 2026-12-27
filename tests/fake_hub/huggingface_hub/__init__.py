@@ -70,3 +70,15 @@ def hf_hub_download(repo, path, repo_type, local_dir, token):
         b[len(b) // 2] ^= 1
         dest.write_bytes(b)
     return str(dest)
+
+
+class HfFileSystem:
+    """Opens a file on the hub to read part of it (a Parquet footer), as the real one does."""
+
+    def __init__(self, token=None):
+        assert token is False, "public files are read without a token"
+
+    def open(self, path, mode="rb"):
+        kind, owner, name, rest = path.split("/", 3)
+        assert kind == "datasets" and mode == "rb"
+        return open(_root(f"{owner}/{name}") / rest, "rb")

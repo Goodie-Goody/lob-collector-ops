@@ -11,7 +11,7 @@ It runs on one small Arm server (Oracle Cloud, Ubuntu 24.04): 41 series from 8 f
 | 00:30 | Raw upload: merge the day, check it, publish it | `collector/upload_daily.py` |
 | 01:15 | Features: wait for the raw upload, build, check, publish | `features/features_daily.py` |
 | Sundays 05:07 | Reboot, only if Ubuntu needs one for updates and no upload or features job is running (at most one a week) | `collector/reboot_if_needed.sh` |
-| The rest of the day, for now | Features for the days before 16 Dec 2026 | `features/old_days.py` |
+| Only when set up by hand | Rebuild of earlier days after a package change; off when done | `features/old_days.py --rebuild` |
 
 The recorder comes first: no other job ever stops or restarts it, and the features jobs run at the lowest priority. Files are written every 2 minutes, and each group is its own process (`lob-collector@GROUP`), so trouble in one leaves the rest alone.
 
@@ -64,6 +64,20 @@ bash ~/ops/features/setup.sh --old-on                                  # start (
 ~/features/venv/bin/python ~/features/old_days.py --check 2026-12-16   # built from Hugging Face = built from our own files?
 journalctl -u lob-features-old -f
 ```
+
+**Rebuilding after a package change.** The same job builds every earlier day again with the new package, newest stretch first, publishing a day at a time. `--compare` shows what a rebuild changes before anything is replaced; `--verify` checks every day as published once it is done: built by this package, each series in the day's quality file, every published file there with 1,440 rows, no book crossed beyond the limit, and nothing withheld still published. It only reads.
+
+```bash
+bash ~/ops/features/setup.sh                                            # install the new package; starts nothing
+~/features/venv/bin/python ~/features/old_days.py --compare 2026-12-07  # what a rebuild changes, on a fixed sample, before anything is replaced
+bash ~/ops/features/setup.sh --rebuild-on 2026-12-23                    # rebuild every day before this one, starting now
+~/features/venv/bin/python ~/features/old_days.py --rebuild --until 2026-12-23 --plan     # what is left
+journalctl -u lob-features-rebuild -f
+~/features/venv/bin/python ~/features/old_days.py --rebuild --until 2026-12-23 --verify   # once done: every day as published
+bash ~/ops/features/setup.sh --rebuild-off                              # then switch it off
+```
+
+Switch the rebuild off once it is verified. Left on, it starts again at every boot, and after the next package change it would rebuild and replace every day by itself.
 
 ## Dataset cards
 
