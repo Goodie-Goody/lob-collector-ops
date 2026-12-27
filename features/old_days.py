@@ -420,25 +420,35 @@ def verify(files, until=None, since=None):
                     f"quality of {d}", lambda: hf_hub_download(fd.REPO, q, repo_type="dataset", local_dir=tmp,
                                                                 token=False))).iter_rows(named=True)}
             want = buildable(files, d)
-            for sid in want if rows else []:
-                r, path = rows.get(sid), published_path(sid, d)
-                if r is None:
-                    problems.append(f"{sid}: not in the quality file")
-                elif r["status"] != "ok":
-                    problems.append(f"{sid}: {r['status']} {r.get('detail') or ''}".rstrip())
-                elif not r["published"]:
-                    held.append(sid)
-                    if path in have:
+            on_hub = {p: series_id(".".join(p.split("/")[1:3])) for p in have
+                      if p.split("/")[0] in ("spot", "perpetuals") and p.endswith(f"/{d}.parquet")}
+            published = 0
+            if q in have:                                   # an empty quality file fails every series
+                for sid in want:
+                    r = rows.get(sid)
+                    if r is None:
+                        problems.append(f"{sid}: not in the quality file")
+                    elif r["status"] != "ok":
+                        problems.append(f"{sid}: {r['status']} {r.get('detail') or ''}".rstrip())
+                    elif not r["published"]:
+                        held.append(sid)
+                    elif published_path(sid, d) not in on_hub:
+                        problems.append(f"{sid}: passed but its file is missing")
+                for path, sid in sorted(on_hub.items()):    # every file on the hub, expected or not
+                    r = rows.get(sid)
+                    if r is None:
+                        problems.append(f"{path}: published, but not in the quality file")
+                        continue
+                    if not (r["status"] == "ok" and r["published"]):
                         problems.append(f"{sid}: withheld ({r.get('detail')}) but its file is still published")
-                elif path not in have:
-                    problems.append(f"{sid}: passed but its file is missing")
-                else:
+                        continue
+                    published += 1
                     n = retry(f"{path} rows", lambda: pq.ParquetFile(hub.open(f"datasets/{fd.REPO}/{path}")).metadata.num_rows)
                     if n != fd.MINUTES:
                         problems.append(f"{sid}: {n} rows, not {fd.MINUTES}")
                     if (r["book_crossed"] or 0) > fd.MAX_CROSSED:
                         problems.append(f"{sid}: book crossed {r['book_crossed']:.1%} of the time")
-            line = f"{d}: {len(want) - len(held)} of {len(want)} series published"
+            line = f"{d}: {published} of {len(want)} series published"
             line += f", withheld: {', '.join(held)}" if held else ""
             print(line + "".join(f"\n    PROBLEM {p}" for p in problems), flush=True)
             if problems:

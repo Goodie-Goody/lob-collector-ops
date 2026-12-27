@@ -68,12 +68,16 @@ journalctl -u lob-features-old -f
 **Rebuilding after a package change.** The same job builds every earlier day again with the new package, newest stretch first, publishing a day at a time. `--compare` shows what a rebuild changes before anything is replaced; `--verify` checks every day as published once it is done: built by this package, each series in the day's quality file, every published file there with 1,440 rows, no book crossed beyond the limit, and nothing withheld still published. It only reads.
 
 ```bash
-bash ~/ops/features/setup.sh --rebuild-on 2026-12-23                    # rebuild every day before this one (--rebuild-off: stop)
+bash ~/ops/features/setup.sh                                            # install the new package; starts nothing
+~/features/venv/bin/python ~/features/old_days.py --compare 2026-12-07  # what a rebuild changes, on a fixed sample, before anything is replaced
+bash ~/ops/features/setup.sh --rebuild-on 2026-12-23                    # rebuild every day before this one, starting now
 ~/features/venv/bin/python ~/features/old_days.py --rebuild --until 2026-12-23 --plan     # what is left
-~/features/venv/bin/python ~/features/old_days.py --compare 2026-12-07                    # what a rebuild changes, on a fixed sample
-~/features/venv/bin/python ~/features/old_days.py --rebuild --until 2026-12-23 --verify   # every day as published, once done
 journalctl -u lob-features-rebuild -f
+~/features/venv/bin/python ~/features/old_days.py --rebuild --until 2026-12-23 --verify   # once done: every day as published
+bash ~/ops/features/setup.sh --rebuild-off                              # then switch it off
 ```
+
+Switch the rebuild off once it is verified. Left on, it starts again at every boot, and after the next package change it would rebuild and replace every day by itself.
 
 ## Dataset cards
 

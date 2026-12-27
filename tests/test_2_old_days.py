@@ -589,6 +589,7 @@ def test_verify_passes_a_finished_rebuild_and_finds_what_is_wrong(world):
     assert r.returncode == 1, r.stdout + r.stderr
     assert "PROBLEM kraken.BTCUSD: 5 rows, not 1440" in r.stdout
     assert "PROBLEM binance.BTCUSDT: passed but its file is missing" in r.stdout
+    assert f"{DAYS[0]}: 2 of 3 series published" in r.stdout              # the missing one isn't counted
     assert f"PROBLEMS on 2 ({DAYS[0]}, {DAYS[1]})" in r.stdout
 
 
@@ -623,3 +624,30 @@ def test_verify_says_a_day_not_rebuilt_by_this_package(world):
     finally:
         state.write_text(keep)
     assert r.returncode == 1 and f"{DAYS[1]}: 3 of 3 series published\n    PROBLEM not built by crypto-lob-stream" in r.stdout, r.stdout
+
+
+def test_verify_finds_a_file_published_for_a_series_not_in_the_day(world):
+    """Starting from what is on the hub, not only from what is expected: an older build's file for a
+    series the day no longer has (as in the rebuild test) is a problem too."""
+    stale = world.published / "spot" / "binance" / "ETHUSDT" / f"{DAYS[0]}.parquet"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_bytes(world.file("binance.BTCUSDT", DAYS[0]).read_bytes())
+    try:
+        r = _verify(world)
+    finally:
+        stale.unlink()
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"PROBLEM spot/binance/ETHUSDT/{DAYS[0]}.parquet: published, but not in the quality file" in r.stdout
+
+
+def test_verify_rejects_an_empty_quality_file(world):
+    q = world.published / "quality" / f"{DAYS[1]}.parquet"
+    keep = q.read_bytes()
+    try:
+        pl.read_parquet(q).head(0).write_parquet(q)
+        r = _verify(world)
+    finally:
+        q.write_bytes(keep)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "PROBLEM kraken.BTCUSD: not in the quality file" in r.stdout
+    assert f"{DAYS[1]}: 0 of 3 series published" in r.stdout
