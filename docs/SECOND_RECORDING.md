@@ -74,6 +74,26 @@ little. R6 allows more than R3 because open interest is polled, so the two sourc
 different times. R7 allows misses because exchanges send liquidations in batches and can drop some under
 load, for both sources alike. A rule whose data one source doesn't have is skipped, and the cards say so.
 
+## Added on 27 Dec 2026, before any data was downloaded
+
+Written after reading CryptoHFTData's file formats, which the rules above should have been checked
+against. Each point decides something the results could otherwise depend on.
+
+* **Open interest is compared at the exchange's snapshot time.** Our recorder polls the current value
+  every few seconds; CryptoHFTData stores Binance's 5-minute history, with the exchange's time of each
+  point. Their points go in at that time, not when they were received (which can be minutes later),
+  and R6 uses the minutes where both have a value no older than 60 s (`qc_oi_age_s`).
+* **A deeper book is cut to the levels we record** before it is rebuilt: CryptoHFTData keeps up to
+  1,000 levels a side on Kraken, we keep 100. The same trimming our export already applies to ours
+  is applied to theirs, so depth differs only if the data does.
+* **Trade ids are matched only where both keep the exchange's own id.** Bybit's ids are UUID strings,
+  which our recorder turns into numbers with a fixed hash; unless the other source keeps the UUID,
+  R2 is skipped for Bybit, and the cards say why.
+* **Liquidation sides are turned into the side of the position closed** for both sources, whatever
+  each file means by its side column (on Bybit the two conventions are opposite).
+* **Timestamps are read in the unit each source states**, and where a unit is not stated, from the
+  first file downloaded (milliseconds and nanoseconds differ by six digits), recorded with the results.
+
 ## Verdict
 
 Each series gets one of four verdicts, from the rules that apply to it:
