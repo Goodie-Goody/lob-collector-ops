@@ -1,4 +1,8 @@
+Closes #
+
 ## What and why
+
+<!-- The issue this closes goes on the first line: Closes #12. What changes, and why. -->
 
 
 ## Checked
