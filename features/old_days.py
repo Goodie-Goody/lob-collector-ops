@@ -52,13 +52,15 @@ def _parser():
     ap.add_argument("--until", type=date.fromisoformat, metavar="DAY", help="with --rebuild: first day NOT rebuilt")
     ap.add_argument("--since", type=date.fromisoformat, metavar="DAY", help="with --rebuild: first day rebuilt")
     ap.add_argument("--series", nargs="+", help="with --check or --compare")
+    ap.add_argument("--verify", action="store_true",
+                    help="check every day as published: each series built, 1,440 rows, no crossed books (reads only)")
     return ap
 
 
 # The mode decides the work folder, so it is read (by argparse, the same way main() reads
 # it) before anything else: a folder is wiped at the start of --check and --compare.
 ARGS = _parser().parse_args() if __name__ == "__main__" else argparse.Namespace(
-    plan=False, check=None, compare=None, rebuild=False, until=None, since=None, series=None)
+    plan=False, check=None, compare=None, rebuild=False, until=None, since=None, series=None, verify=False)
 NIGHTLY = Path(os.environ.get("FEATURES_DIR", Path.home() / "features"))
 # each mode has its own work folder and record of days done
 OLD = NIGHTLY / ("old_check" if ARGS.check else "compare" if ARGS.compare else "rebuild" if ARGS.rebuild else "old")
@@ -387,6 +389,65 @@ def withdraw_stale(day, made):
     return stale
 
 
+def published_path(sid, day):
+    venue, symbol = sid.split(".", 1)
+    return f"{'perpetuals' if venue in fd.SCHEMA['perpetual_exchanges'] else 'spot'}/{venue}/{symbol}/{day}.parquet"
+
+
+def verify(files, until=None, since=None):
+    """Every day as it is published now, for the last box of a rebuild: built by this package,
+    each series in the day's quality file, every published file there with 1,440 rows and its
+    book not crossed beyond the limit, and nothing withheld still published. Reads only."""
+    import tempfile
+    import polars as pl
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfApi, HfFileSystem, hf_hub_download
+    st, rebuild = fd.load_state(), ARGS.rebuild
+    have = {e.path for e in retry("list of features files", lambda: list(HfApi(token=False).list_repo_tree(
+        fd.REPO, recursive=True, expand=False, repo_type="dataset")))}
+    hub, days, bad = HfFileSystem(token=False), sorted(old_days(files, until, since)), []
+    with tempfile.TemporaryDirectory() as tmp:
+        for d in days:
+            problems, held = [], []
+            if not done_already(st, d, rebuild):
+                problems.append("not built by " + (f"crypto-lob-stream {package_version()}" if rebuild else "the old-days job"))
+            q = f"quality/{d}.parquet"
+            if q not in have:
+                problems.append("no quality file")
+                rows = {}
+            else:
+                rows = {series_id(r["series"]): r for r in pl.read_parquet(retry(
+                    f"quality of {d}", lambda: hf_hub_download(fd.REPO, q, repo_type="dataset", local_dir=tmp,
+                                                                token=False))).iter_rows(named=True)}
+            want = buildable(files, d)
+            for sid in want if rows else []:
+                r, path = rows.get(sid), published_path(sid, d)
+                if r is None:
+                    problems.append(f"{sid}: not in the quality file")
+                elif r["status"] != "ok":
+                    problems.append(f"{sid}: {r['status']} {r.get('detail') or ''}".rstrip())
+                elif not r["published"]:
+                    held.append(sid)
+                    if path in have:
+                        problems.append(f"{sid}: withheld ({r.get('detail')}) but its file is still published")
+                elif path not in have:
+                    problems.append(f"{sid}: passed but its file is missing")
+                else:
+                    n = retry(f"{path} rows", lambda: pq.ParquetFile(hub.open(f"datasets/{fd.REPO}/{path}")).metadata.num_rows)
+                    if n != fd.MINUTES:
+                        problems.append(f"{sid}: {n} rows, not {fd.MINUTES}")
+                    if (r["book_crossed"] or 0) > fd.MAX_CROSSED:
+                        problems.append(f"{sid}: book crossed {r['book_crossed']:.1%} of the time")
+            line = f"{d}: {len(want) - len(held)} of {len(want)} series published"
+            line += f", withheld: {', '.join(held)}" if held else ""
+            print(line + "".join(f"\n    PROBLEM {p}" for p in problems), flush=True)
+            if problems:
+                bad.append(d)
+    print(f"{len(days)} days checked: " + (f"PROBLEMS on {len(bad)} ({', '.join(map(str, bad))})" if bad
+                                           else "every day as it should be"))
+    return 1 if bad else 0
+
+
 def check(files, day, series):
     """Built from Hugging Face = built from the collector's own files?"""
     import polars as pl
@@ -534,6 +595,8 @@ def main():
             check_since(listing(), a.since)
         except BadSince as e:
             _parser().error(str(e))
+    if a.verify:
+        sys.exit(verify(listing(), *((a.until, a.since) if a.rebuild else (None, None))))
     if a.check:
         sys.exit(check(listing(), a.check, a.series))
     if a.compare:

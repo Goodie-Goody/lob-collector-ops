@@ -561,3 +561,65 @@ def test_a_series_with_files_but_no_record_is_built_again(world, monkeypatch, tm
                                                                          "writerows": lambda s, r: 0})())
     fd.build_day(day, series=[sid])
     assert ran == [sid]
+
+
+def _verify(world):
+    return world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]), "--verify")
+
+
+def test_verify_passes_a_finished_rebuild_and_finds_what_is_wrong(world):
+    """The last box of a rebuild: every day as published, checked from the hub (reads only)."""
+    r = world.run("old_days.py", "--rebuild", "--until", str(DAYS[2]))   # finished, whatever ran before
+    assert r.returncode == 0, r.stdout + r.stderr
+    before = digest(world.published)
+    r = _verify(world)
+    assert r.returncode == 0 and "2 days checked: every day as it should be" in r.stdout, r.stdout + r.stderr
+    assert f"{DAYS[0]}: 3 of 3 series published" in r.stdout
+    assert digest(world.published) == before                       # reads only
+
+    short, gone = world.file("kraken.BTCUSD", DAYS[1]), world.file("binance.BTCUSDT", DAYS[0])
+    keep_short, keep_gone = short.read_bytes(), gone.read_bytes()
+    try:
+        pl.read_parquet(short).head(5).write_parquet(short)
+        gone.unlink()
+        r = _verify(world)
+    finally:
+        short.write_bytes(keep_short)
+        gone.write_bytes(keep_gone)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "PROBLEM kraken.BTCUSD: 5 rows, not 1440" in r.stdout
+    assert "PROBLEM binance.BTCUSDT: passed but its file is missing" in r.stdout
+    assert f"PROBLEMS on 2 ({DAYS[0]}, {DAYS[1]})" in r.stdout
+
+
+def test_verify_finds_a_withheld_series_still_published_and_a_crossed_book(world):
+    q = world.published / "quality" / f"{DAYS[0]}.parquet"
+    keep = q.read_bytes()
+    try:
+        d = pl.read_parquet(q)
+        d = d.with_columns(
+            pl.when(pl.col("series") == "binance.BTCUSDT").then(False).otherwise(pl.col("published")).alias("published"),
+            pl.when(pl.col("series") == "binance.BTCUSDT").then(pl.lit("no valid order book"))
+              .otherwise(pl.col("detail")).alias("detail"),
+            pl.when(pl.col("series") == "kraken.BTCUSD").then(0.2).otherwise(pl.col("book_crossed")).alias("book_crossed"))
+        d.write_parquet(q)
+        r = _verify(world)
+    finally:
+        q.write_bytes(keep)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "withheld (no valid order book) but its file is still published" in r.stdout
+    assert "PROBLEM kraken.BTCUSD: book crossed 20.0% of the time" in r.stdout
+    assert f"{DAYS[0]}: 2 of 3 series published, withheld: binance.BTCUSDT" in r.stdout
+
+
+def test_verify_says_a_day_not_rebuilt_by_this_package(world):
+    state = world.features / "rebuild" / "state.json"
+    keep = state.read_text()
+    try:
+        st = json.loads(keep)
+        st["done"][str(DAYS[1])]["package"] = "0.0.1"
+        state.write_text(json.dumps(st))
+        r = _verify(world)
+    finally:
+        state.write_text(keep)
+    assert r.returncode == 1 and f"{DAYS[1]}: 3 of 3 series published\n    PROBLEM not built by crypto-lob-stream" in r.stdout, r.stdout
