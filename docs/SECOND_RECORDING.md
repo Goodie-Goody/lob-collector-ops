@@ -13,9 +13,9 @@ which used the same depth and trade rules.
 
 | Markets | Second recording | Window (UTC) |
 |---|---|---|
-| Binance and Bybit perpetuals, BTC, ETH, SOL | CryptoHFTData | 18 Dec 00:00 to 24 Dec 00:00 2026 (6 days) |
+| Binance and Bybit perpetuals, BTC, ETH, SOL | CryptoHFTData | 18 Dec 00:00 to 27 Dec 00:00 2026 (9 days) |
 | OKX perpetuals, BTC, ETH, SOL | Tardis.dev's free first-of-month data | 1 Jan 2027, then the 1st of each month |
-| Kraken, BTC, ETH, SOL | CryptoHFTData | the same 6 days |
+| Kraken, BTC, ETH, SOL | CryptoHFTData | the same 9 days |
 | Coinbase, BTC, ETH, SOL | Tardis.dev's free first-of-month data | 1 Jan 2027, then the 1st of each month |
 
 18 Dec is the first full day after Bybit's depth and funding fix and Kraken's move to 100 levels
