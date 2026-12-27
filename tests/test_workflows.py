@@ -6,11 +6,28 @@ from pathlib import Path
 import pytest
 import yaml
 
-WORKFLOWS = sorted((Path(__file__).resolve().parent.parent / ".github" / "workflows").glob("*.yml"))
+FOLDER = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+
+
+def _workflows(folder):
+    """Every file GitHub runs as a workflow: .yml and .yaml alike."""
+    return sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
+
+
+WORKFLOWS = _workflows(FOLDER)
 
 
 def _load(name):
-    return yaml.safe_load((WORKFLOWS[0].parent / name).read_text())
+    return yaml.safe_load((FOLDER / name).read_text())
+
+
+def _triggers(doc):
+    """The on: section. YAML reads on: as True, but "on": (in quotes) as the string."""
+    return doc.get(True, doc.get("on")) or {}
+
+
+def _uses_pr_target(folder):
+    return [w.name for w in _workflows(folder) if "pull_request_target" in str(_triggers(yaml.safe_load(w.read_text())))]
 
 
 def _write(perms):
@@ -52,11 +69,21 @@ def test_the_description_check_can_run_and_uses_mains_rules():
     come from main's commit, never from the pull request; and this test, run on every pull request,
     is what a pull request would have to change to weaken the check."""
     wf = _load("pr-description.yml")
-    assert set(wf[True]) == {"pull_request"}                            # yaml reads "on:" as True
-    assert "edited" in wf[True]["pull_request"]["types"]               # a fixed description is checked again
-    assert not any("pull_request_target" in str(_load(w.name).get(True)) for w in WORKFLOWS)
+    assert set(_triggers(wf)) == {"pull_request"}
+    assert "edited" in _triggers(wf)["pull_request"]["types"]          # a fixed description is checked again
+    assert _uses_pr_target(FOLDER) == []
+    runs = [st["run"] for job in wf["jobs"].values() for st in job["steps"] if "run" in st]
+    assert runs == ["python3 .github/scripts/check_pr_description.py"]  # the check itself, and only it
     for job in wf["jobs"].values():
         assert job.get("permissions", wf.get("permissions")) == {"contents": "read"}
         for step in job["steps"]:
             if "actions/checkout" in step.get("uses", ""):
                 assert step.get("with", {}).get("ref") == "${{ github.event.pull_request.base.sha }}", step
+
+
+def test_pull_request_target_is_found_however_it_is_written(tmp_path):
+    (tmp_path / "plain.yml").write_text("on:\n  pull_request:\njobs: {}\n")
+    assert _uses_pr_target(tmp_path) == []
+    (tmp_path / "quoted.yml").write_text('"on":\n  pull_request_target:\njobs: {}\n')
+    (tmp_path / "long.yaml").write_text("on: [push, pull_request_target]\njobs: {}\n")
+    assert _uses_pr_target(tmp_path) == ["long.yaml", "quoted.yml"]
