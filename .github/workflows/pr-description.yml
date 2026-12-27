@@ -1,11 +1,12 @@
 name: PR description
 
 # The description must follow .github/pull_request_template.md (see the script). Required on main.
-# pull_request_target runs this file as main has it, so a pull request can't change the check to pass.
-# It is safe only because the job never checks out or runs the pull request: it reads the description
-# from the event and runs main's script, with read access only. Keep it that way.
+# pull_request, not pull_request_target: GitHub has blocked pull_request_target in public repositories
+# since 2 December 2026, and a blocked run never starts. The script and template come from main's
+# commit, and tests/test_workflows.py checks this file on every pull request, so a pull request that
+# weakened the check would have to change that test too, in plain sight.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
