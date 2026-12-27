@@ -442,6 +442,9 @@ def verify(files, until=None, since=None):
                     if not (r["status"] == "ok" and r["published"]):
                         problems.append(f"{sid}: withheld ({r.get('detail')}) but its file is still published")
                         continue
+                    if sid not in want:                     # a passing row the raw data can't explain
+                        problems.append(f"{sid}: published and passed, but the raw data has no such series that day")
+                        continue
                     published += 1
                     n = retry(f"{path} rows", lambda: pq.ParquetFile(hub.open(f"datasets/{fd.REPO}/{path}")).metadata.num_rows)
                     if n != fd.MINUTES:

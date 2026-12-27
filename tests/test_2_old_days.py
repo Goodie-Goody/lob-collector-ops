@@ -651,3 +651,22 @@ def test_verify_rejects_an_empty_quality_file(world):
     assert r.returncode == 1, r.stdout + r.stderr
     assert "PROBLEM kraken.BTCUSD: not in the quality file" in r.stdout
     assert f"{DAYS[1]}: 0 of 3 series published" in r.stdout
+
+
+def test_verify_finds_a_passing_series_the_raw_data_does_not_have(world):
+    """A file and a passing quality row for a series not in the day's raw data: the two disagree."""
+    q, f = world.published / "quality" / f"{DAYS[0]}.parquet", world.file("binance.BTCUSDT", DAYS[0])
+    extra = world.published / "spot" / "binance" / "ETHUSDT" / f"{DAYS[0]}.parquet"
+    keep = q.read_bytes()
+    try:
+        d = pl.read_parquet(q)
+        d = pl.concat([d, d.filter(pl.col("series") == "binance.BTCUSDT").with_columns(series=pl.lit("binance.ETHUSDT"))])
+        d.write_parquet(q)
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_bytes(f.read_bytes())                                     # 1,440 rows, passed
+        r = _verify(world)
+    finally:
+        q.write_bytes(keep)
+        extra.unlink()
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "PROBLEM binance.ETHUSDT: published and passed, but the raw data has no such series that day" in r.stdout
