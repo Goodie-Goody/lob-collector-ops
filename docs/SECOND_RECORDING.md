@@ -94,9 +94,11 @@ results could otherwise depend on.
   is skipped for Bybit, and the cards say why. Where one source merges the fills of an order at one
   price into one row (our OKX trades do) and the other keeps each fill, R2 matches a merged row to the
   fill with the same trade id, and R3 counts fills.
-* **A funding settlement is the rate in force when it is paid.** Tardis.dev gives only the rate for
-  the next payment, which can change until it is paid; its settled rate is the last one it published
-  before each payment time, compared with our settlements.
+* **A funding settlement is the rate in force when it is paid, worked out the same way for every
+  source.** Not every source has a table of settled rates (Tardis.dev gives only the rate for the next
+  payment, and our own `funding_settlements` covers Binance futures only), so for every venue and both
+  recordings a settlement is the last rate published before each payment time, from the funding
+  updates. R5's settlement check compares those; its rate check compares the published rates as before.
 * **Sizes, open interest and liquidations are in coins** for every source: OKX perpetuals' contracts
   are converted with the day's contract value, as ours are, and liquidation sides become the side of
   the position closed, whatever each file means by its side column.
