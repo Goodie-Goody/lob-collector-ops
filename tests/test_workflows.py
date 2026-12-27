@@ -46,12 +46,15 @@ def test_every_action_is_pinned_to_a_commit(wf):
     assert [u for u in uses if not re.search(r"@[0-9a-f]{40}$", u)] == []
 
 
-def test_the_description_check_runs_as_main_has_it():
-    """On pull_request, GitHub runs the workflow as the pull request has it, so a pull request could
-    change it to pass. pull_request_target runs main's copy, and is safe here only because the job
-    never checks out the pull request: it reads the description and runs main's script."""
+def test_the_description_check_can_run_and_uses_mains_rules():
+    """pull_request_target is blocked in public repositories since 2 December 2026 (the run ends in
+    startup_failure, before any job), so the check uses pull_request. Its script and template still
+    come from main's commit, never from the pull request; and this test, run on every pull request,
+    is what a pull request would have to change to weaken the check."""
     wf = _load("pr-description.yml")
-    assert set(wf[True]) == {"pull_request_target"}                    # yaml reads "on:" as True
+    assert set(wf[True]) == {"pull_request"}                            # yaml reads "on:" as True
+    assert "edited" in wf[True]["pull_request"]["types"]               # a fixed description is checked again
+    assert not any("pull_request_target" in str(_load(w.name).get(True)) for w in WORKFLOWS)
     for job in wf["jobs"].values():
         assert job.get("permissions", wf.get("permissions")) == {"contents": "read"}
         for step in job["steps"]:
