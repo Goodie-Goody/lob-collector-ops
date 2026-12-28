@@ -74,6 +74,38 @@ little. R6 allows more than R3 because open interest is polled, so the two sourc
 different times. R7 allows misses because exchanges send liquidations in batches and can drop some under
 load, for both sources alike. A rule whose data one source doesn't have is skipped, and the cards say so.
 
+## Details fixed from each source's file formats (27 Dec 2026, before any data was downloaded)
+
+From CryptoHFTData's and Tardis.dev's documentation of their files. Each point decides something the
+results could otherwise depend on.
+
+* **Open interest is compared at the exchange's time.** Our recorder polls the current value every few
+  seconds; CryptoHFTData stores Binance's 5-minute history with the exchange's time of each point, and
+  publishes a point up to an hour later. Every source's points go in at the exchange's time, and R6
+  uses the minutes where both have a value no older than 60 s (`qc_oi_age_s`).
+* **A deeper book is cut to the levels we record** before it is rebuilt: CryptoHFTData keeps up to
+  1,000 levels a side on Kraken, we keep 100. The trimming our export applies to ours is applied to
+  theirs, so depth differs only if the data does.
+* **Books without update ids are rebuilt the same way on both sides.** Tardis.dev's order-book files
+  carry no update ids, so for OKX perpetuals both recordings are rebuilt in arrival order, as Coinbase
+  already is; the published features keep using OKX's ids.
+* **Trade ids are matched only where both keep the exchange's own id.** Bybit's ids are UUID strings,
+  which our recorder turns into numbers with a fixed hash; unless the other source keeps the UUID, R2
+  is skipped for Bybit, and the cards say why. Where one source merges the fills of an order at one
+  price into one row (our OKX trades do) and the other keeps each fill, R2 matches a merged row to the
+  fill with the same trade id, and R3 counts fills.
+* **A funding settlement is the rate in force when it is paid, worked out the same way for every
+  source.** Not every source has a table of settled rates (Tardis.dev gives only the rate for the next
+  payment, and our own `funding_settlements` covers Binance futures only), so for every venue and both
+  recordings a settlement is the last rate published before each payment time, from the funding
+  updates. R5's settlement check compares those; its rate check compares the published rates as before.
+* **Sizes, open interest and liquidations are in coins** for every source: OKX perpetuals' contracts
+  are converted with the day's contract value, as ours are, and liquidation sides become the side of
+  the position closed, whatever each file means by its side column.
+* **Timestamps are read in each source's unit**: milliseconds for ours, nanoseconds for CryptoHFTData's
+  receive time, microseconds for Tardis.dev; where a unit is not stated, it is read from the first file
+  downloaded and recorded with the results.
+
 ## Verdict
 
 Each series gets one of four verdicts, from the rules that apply to it:
