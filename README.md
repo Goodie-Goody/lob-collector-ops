@@ -56,11 +56,11 @@ for u in https://api.binance.com/api/v3/ping https://fapi.binance.com/fapi/v1/pi
 `tools/measure_raw.py` records one group with the raw messages kept, into a folder of its own, and reports each table's size per day (Parquet as the recorder writes it) and the most memory it used. Messages wait in memory until each flush (every 120 s), so keeping them costs memory as well as disk: compare the peak with the group's memory without them (`anon` in its `memory.stat`). Run it on the second recorder, never on lob-collector:
 
 ```bash
-nohup ~/collector/venv/bin/python ~/ops/tools/measure_raw.py bybit_b ~/raw-test --seconds 3600 > ~/raw-test.log 2>&1 &
+nohup ~/collector/venv/bin/python ~/ops/tools/measure_raw.py bybit_b ~/raw-test > ~/raw-test.log 2>&1 &
 tail -f ~/raw-test.log
 ```
 
-It uses the live recorder's settings, runs for at least an hour (one checkpoint interval, so a day's share of full books is in it), refuses a folder inside `~/collector/data`, and fails if no raw messages were written. Delete `~/raw-test` afterwards.
+It uses the live recorder's settings and runs for an hour and a minute by default, the least it allows: one checkpoint interval, with time for the checkpoint to finish. Checkpoints are counted from the data and scaled to the 24 a day. It refuses a folder inside `~/collector/data`, and fails, with no figures, if no raw messages or no complete checkpoint were written, or if it is stopped early. Delete `~/raw-test` afterwards.
 
 ## Check that all is well
 

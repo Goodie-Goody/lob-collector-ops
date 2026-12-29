@@ -7,7 +7,7 @@ keep_raw costs memory as well as disk: compare the peak with the group's memory 
 Run it on the second recorder, never on lob-collector: it opens its own connections and
 writes nothing near the real recording.
 
-  measure_raw.py GROUP OUT_DIR [--seconds 3600]   (at least 3600: one checkpoint interval)
+  measure_raw.py GROUP OUT_DIR [--seconds 3660]   (at least 3660: one checkpoint interval and a minute)
 
 GROUP is a group in collector/series.json (say bybit_b); OUT_DIR must not exist yet.
 Delete OUT_DIR afterwards: the files are only for the measurement.
@@ -28,6 +28,11 @@ LIVE_DATA = Path.home() / "collector" / "data"     # the recording itself: never
 # as in collector/run_collector.py, so the measurement writes what the live recorder writes
 CHECKPOINT_INTERVAL = 3600
 MAINTENANCE_INTERVAL = 900
+CHECKPOINT_AT = 10            # the recorder asks for each checkpoint 10 s past the whole interval
+CHECKPOINT_TIMEOUT = 30       # and gives the fetch this long
+# at least one whole interval, with time for the fetch to finish and be written: wherever the run
+# starts, it holds one complete checkpoint
+MIN_SECONDS = CHECKPOINT_INTERVAL + 60
 
 
 def sizes(out):
@@ -52,10 +57,28 @@ def peak_mb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
-def report(found, seconds):
+def checkpoints_taken(out) -> int:
+    """How many checkpoints the run holds: their rows' times, by the slot each was asked for in."""
+    import pyarrow.parquet as pq
+    slots = set()
+    for p in (out / "checkpoints").rglob("*.parquet") if (out / "checkpoints").is_dir() else []:
+        for ms in pq.read_table(p, columns=["timestamp_ms"]).column("timestamp_ms").to_pylist():
+            slots.add((ms // 1000 - CHECKPOINT_AT) // CHECKPOINT_INTERVAL)
+    return len(slots)
+
+
+def report(found, seconds, checkpoints=0):
+    """Each table's size, and per day. Checkpoints aren't a steady rate: a run holds a whole number
+    of them, so their day is the size of one times the checkpoints a day."""
     lines = []
+    per_day_cp = 86400 // CHECKPOINT_INTERVAL
     for table, size in sorted(found.items(), key=lambda kv: -kv[1]):
-        lines.append(f"{table:<20} {size / 1e6:10.1f} MB   {size * 86400 / seconds / 1e9:7.2f} GB a day")
+        if table == "checkpoints" and checkpoints:
+            day = size / checkpoints * per_day_cp
+            note = f"   ({checkpoints} in the run, {per_day_cp} a day)"
+        else:
+            day, note = size * 86400 / seconds, ""
+        lines.append(f"{table:<20} {size / 1e6:10.1f} MB   {day / 1e9:7.2f} GB a day{note}")
     parsed = sum(s for t, s in found.items() if t != "raw")
     if "raw" in found and parsed:
         lines.append(f"raw is {found['raw'] / parsed:.1f} times the parsed tables")
@@ -66,11 +89,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("group")
     ap.add_argument("out_dir", type=Path)
-    ap.add_argument("--seconds", type=int, default=3600)
+    ap.add_argument("--seconds", type=int, default=MIN_SECONDS)
     ap.add_argument("--series", type=Path, default=SERIES)
     ap.add_argument("--live-data", type=Path, default=LIVE_DATA, help=argparse.SUPPRESS)   # for the tests
     args = ap.parse_args()
-    groups = json.loads(args.series.read_text())["groups"]
+    config = json.loads(args.series.read_text())
+    groups = config["groups"]
     if args.group not in groups:
         sys.exit(f"no group {args.group!r} in {args.series}: one of {', '.join(groups)}")
     # one normalised path for the check and for everything written: checked one way and written
@@ -83,11 +107,10 @@ def main():
         sys.exit(f"{args.out_dir} is inside the live recording ({live}): give a folder outside it")
     if args.out_dir.exists():
         sys.exit(f"{args.out_dir} already exists: give a new folder, so nothing is mixed up")
-    if args.seconds < CHECKPOINT_INTERVAL:
-        # the recorder writes a full book every checkpoint interval: a shorter run catches one or
-        # none, and scaling that to a day says 144 or 0 where the recorder writes 24
-        sys.exit(f"--seconds: at least {CHECKPOINT_INTERVAL}, one checkpoint interval, so the run holds the "
-                 "share of checkpoints a day holds")
+    if args.seconds < MIN_SECONDS:
+        # the recorder writes a full book at each whole checkpoint interval: a shorter run can hold none
+        sys.exit(f"--seconds: at least {MIN_SECONDS}, one checkpoint interval and a minute, so the run holds "
+                 "one complete checkpoint wherever it starts")
     args.out_dir.mkdir(parents=True)
 
     from crypto_lob_stream import LOBStreamer
@@ -106,21 +129,27 @@ def main():
         exchanges=groups[args.group],
         output="local",
         output_dir=str(args.out_dir),
-        flush_interval=120,
+        flush_interval=int(config.get("flush_interval", 120)),     # as run_collector.py reads it
         max_silence=20,
         checkpoint_interval=CHECKPOINT_INTERVAL,
         maintenance_interval=MAINTENANCE_INTERVAL,
         keep_raw=True,
         log_dir=str(args.out_dir / "logs"),
     ).run()
-    took = (stopped[0] if stopped else time.monotonic()) - start
-    print(f"{args.group}: recorded for {took / 60:.0f} minutes")
+    if not stopped:
+        # stopped by a signal or Ctrl+C before --seconds: too short a sample to scale to a day
+        sys.exit(f"stopped before {args.seconds} s: no measurement (start it again, and let it run)")
+    took = stopped[0] - start
+    print(f"{args.group}: recorded for {took / 60:.1f} minutes")
     print(f"  peak memory {peak_mb():.0f} MB (with keep_raw)")
     found = sizes(args.out_dir)
     if not found.get("raw"):
         # a connection log alone is no measurement: the raw table is the one this is for
         sys.exit("no raw messages were written: no exchange connected, or no message came (see the logs folder)")
-    for line in report(found, took):
+    n_cp = checkpoints_taken(args.out_dir)
+    if not n_cp:
+        sys.exit("no checkpoint was completed in the run: its size per day can't be told (see the logs folder)")
+    for line in report(found, took, n_cp):
         print("  " + line)
 
 

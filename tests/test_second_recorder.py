@@ -280,7 +280,7 @@ def test_the_measurement_reports_each_table_and_the_raw_size_per_day(tmp_path):
 
 
 @pytest.mark.parametrize("problem,says", [("unknown group", "no group 'nope'"), ("folder exists", "already exists"),
-                                          ("too short", "at least 3600"), ("inside the recording", "inside the live recording"),
+                                          ("too short", "at least 3660"), ("inside the recording", "inside the live recording"),
                                           ("the recording itself", "inside the live recording")])
 def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem, says):
     series = tmp_path / "series.json"
@@ -298,7 +298,7 @@ def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem
     elif problem == "folder exists":
         out.mkdir()
     elif problem == "too short":
-        args[-1] = "1800"            # under one checkpoint interval, over the old 600: only the new limit refuses it
+        args[-1] = "3600"            # one interval, but no minute for the fetch: only the new minimum refuses it
     r = subprocess.run([sys.executable, str(OPS / "tools" / "measure_raw.py"), *args, "--series", str(series),
                         "--live-data", str(live)], capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and says in r.stderr, r.stdout + r.stderr
@@ -313,13 +313,13 @@ def test_the_measurement_writes_what_the_live_recorder_writes():
     assert f"maintenance_interval={mr.MAINTENANCE_INTERVAL}," in live
 
 
+HOUR_MS = 1_798_545_600_000                # 29 Dec 2026 04:00 UTC
+
+
 class _FakeStreamer:
-    """Stands in for LOBStreamer: writes `files` Parquet files to `table`, fires the stop timer if one
-    was started (as the real one would fire mid-run), then returns as a stop would."""
-    files = 0
-    table = "raw"
-    last_kw = None
-    timer = None
+    """Stands in for LOBStreamer: writes the tables it is given ({table: [row times in ms]}), fires the
+    stop timer mid-run unless told not to (as an early Ctrl+C would), then returns as a stop would."""
+    tables, fire, last_kw, timer = {}, True, None, None
 
     def __init__(self, **kw):
         self.kw = kw
@@ -328,40 +328,97 @@ class _FakeStreamer:
     def run(self):
         import pyarrow as pa
         import pyarrow.parquet as pq
-        for i in range(self.files):
-            p = Path(self.kw["output_dir"]) / self.table / "bybit" / "ALL" / f"2026-12-29-12000{i}.parquet"
+        for table, times in self.tables.items():
+            p = Path(self.kw["output_dir"]) / table / "bybit" / "ALL" / "2026-12-29-040000.parquet"
             p.parent.mkdir(parents=True, exist_ok=True)
-            pq.write_table(pa.table({"x": [1]}), p)
-        if _FakeStreamer.timer is not None:
+            pq.write_table(pa.table({"timestamp_ms": pa.array(times, pa.int64())}), p)
+        if self.fire and _FakeStreamer.timer is not None:
             _FakeStreamer.timer.fn()
 
 
-@pytest.mark.parametrize("files,table,fails", [(0, "raw", True), (1, "connections", True), (1, "raw", False)],
-                         ids=["nothing", "only a connection log", "raw messages"])
-def test_a_run_that_wrote_nothing_fails(tmp_path, monkeypatch, capsys, files, table, fails):
+class _Timer:
+    """threading.Timer, but fired by the fake streamer during its run."""
+    def __init__(self, secs, fn):
+        self.fn, self.daemon = fn, False
+
+    def start(self):
+        _FakeStreamer.timer = self
+
+
+GOOD = {"raw": [HOUR_MS + 1], "checkpoints": [HOUR_MS + 10_500, HOUR_MS + 10_900]}    # one checkpoint, two assets
+
+
+def _measure(tmp_path, monkeypatch, tables, fire=True, clock=None, series_extra=None, out=None):
     import crypto_lob_stream
     import measure_raw as mr
-    monkeypatch.setattr(_FakeStreamer, "files", files)
-    monkeypatch.setattr(_FakeStreamer, "table", table)
+    monkeypatch.setattr(_FakeStreamer, "tables", tables)
+    monkeypatch.setattr(_FakeStreamer, "fire", fire)
+    monkeypatch.setattr(_FakeStreamer, "timer", None)
     monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
+    monkeypatch.setattr(mr.threading, "Timer", _Timer)
+    monkeypatch.setattr(mr.os, "kill", lambda pid, sig: None)
+    if clock is not None:
+        ticks = iter(clock)
+        monkeypatch.setattr(mr.time, "monotonic", lambda: next(ticks))
     series = tmp_path / "series.json"
-    series.write_text(json.dumps({"groups": {"bybit_b": []}}))
-    monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(tmp_path / "out"), "--series", str(series),
+    series.write_text(json.dumps({"groups": {"bybit_b": []}, **(series_extra or {})}))
+    monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(out or tmp_path / "out"), "--series", str(series),
                                       "--live-data", str(tmp_path / "live")])
-    if fails:
-        with pytest.raises(SystemExit, match="no raw messages were written"):
-            mr.main()
-    else:
-        def wall_clock():
-            raise AssertionError("the run is timed with the wall clock, which can step: use time.monotonic")
-        monkeypatch.setattr(mr.time, "time", wall_clock)
-        mr.main()
-        assert "GB a day" in capsys.readouterr().out
-        live = (OPS / "collector" / "run_collector.py").read_text()
-        kw = _FakeStreamer.last_kw                      # what the recorder was really given
-        assert f"checkpoint_interval={kw['checkpoint_interval']}," in live
-        assert f"maintenance_interval={kw['maintenance_interval']}," in live
-        assert kw["keep_raw"] is True
+    mr.main()
+    return mr
+
+
+@pytest.mark.parametrize("tables,says", [
+    ({}, "no raw messages were written"),
+    ({"connections": [HOUR_MS]}, "no raw messages were written"),       # a connection log alone
+    ({"raw": [HOUR_MS]}, "no checkpoint was completed"),                 # raw, but the checkpoint never finished
+], ids=["nothing", "only a connection log", "no complete checkpoint"])
+def test_a_run_without_a_full_sample_fails(tmp_path, monkeypatch, tables, says):
+    with pytest.raises(SystemExit, match=says):
+        _measure(tmp_path, monkeypatch, tables)
+
+
+def test_a_run_stopped_before_its_time_fails(tmp_path, monkeypatch):
+    """Ctrl+C or a signal before --seconds: too short a sample, so no figures at all."""
+    with pytest.raises(SystemExit, match="stopped before"):
+        _measure(tmp_path, monkeypatch, GOOD, fire=False)
+
+
+def test_a_full_run_reports_with_the_live_recorders_settings(tmp_path, monkeypatch, capsys):
+    _measure(tmp_path, monkeypatch, GOOD, series_extra={"flush_interval": 30})
+    assert "GB a day" in capsys.readouterr().out
+    live = (OPS / "collector" / "run_collector.py").read_text()
+    kw = _FakeStreamer.last_kw                       # what the recorder was really given
+    assert f"checkpoint_interval={kw['checkpoint_interval']}," in live
+    assert f"maintenance_interval={kw['maintenance_interval']}," in live
+    assert 'flush_interval=int(CONFIG.get("flush_interval", 120))' in live and kw["flush_interval"] == 30
+    assert kw["keep_raw"] is True
+
+
+def test_the_rate_counts_recording_time_not_the_final_flush(tmp_path, monkeypatch):
+    """The stop timer fires after 600 s of recording; the flush after it takes another 60. The daily
+    rate is divided by the 600: checked on the number report() is given, not only on the message."""
+    import measure_raw as mr
+    given = []
+    real = mr.report
+    monkeypatch.setattr(mr, "report", lambda found, seconds, checkpoints=0: given.append(seconds) or real(found, seconds, checkpoints))
+    _measure(tmp_path, monkeypatch, GOOD, clock=[100.0, 700.0, 760.0, 760.0])     # start, stop signal, after the flush
+    assert given == [600.0]
+
+
+def test_checkpoints_are_counted_from_the_data_and_scaled_by_the_day(tmp_path):
+    """Two checkpoints (each with two assets' rows) in a run: their day is the size of one times 24,
+    not a rate over the run's seconds."""
+    import measure_raw as mr
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    times = [HOUR_MS + 10_200, HOUR_MS + 10_700, HOUR_MS + 3_610_100, HOUR_MS + 3_610_800]
+    p = tmp_path / "checkpoints" / "bybit" / "BTCUSDT" / "f.parquet"
+    p.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"timestamp_ms": pa.array(times, pa.int64())}), p)
+    assert mr.checkpoints_taken(tmp_path) == 2
+    line = mr.report({"checkpoints": 2_000_000_000}, 3660, 2)[0]
+    assert "24.00 GB a day" in line and "(2 in the run, 24 a day)" in line           # 1 GB each, 24 a day
 
 
 def test_the_measurement_reports_peak_memory_in_megabytes():
@@ -382,14 +439,17 @@ def test_the_measurement_reports_peak_memory_in_megabytes():
 def test_a_quoted_tilde_is_written_where_it_was_checked(tmp_path, monkeypatch):
     """Run from inside the live data with '~/raw-test' in quotes: checked as ~/raw-test, it must be
     written there too, not to ./~/raw-test inside the live data."""
-    import crypto_lob_stream
-    import measure_raw as mr
     home, live = tmp_path / "home", tmp_path / "home" / "collector" / "data"
     live.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(live)
-    monkeypatch.setattr(_FakeStreamer, "files", 1)
+    import crypto_lob_stream
+    import measure_raw as mr
+    monkeypatch.setattr(_FakeStreamer, "tables", GOOD)
+    monkeypatch.setattr(_FakeStreamer, "fire", True)
     monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
+    monkeypatch.setattr(mr.threading, "Timer", _Timer)
+    monkeypatch.setattr(mr.os, "kill", lambda pid, sig: None)
     series = tmp_path / "series.json"
     series.write_text(json.dumps({"groups": {"bybit_b": []}}))
     monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", "~/raw-test", "--series", str(series),
@@ -397,33 +457,3 @@ def test_a_quoted_tilde_is_written_where_it_was_checked(tmp_path, monkeypatch):
     mr.main()
     assert (home / "raw-test" / "raw").is_dir()
     assert not (live / "~").exists()
-
-
-def test_the_rate_counts_recording_time_not_the_final_flush(tmp_path, monkeypatch, capsys):
-    """The stop timer fires after 600 s of recording; the flush after it takes another 60. Per-day figures
-    divide by the 600."""
-    import crypto_lob_stream
-    import measure_raw as mr
-
-    class Timer:                                  # fired by the fake streamer during its run
-        def __init__(self, secs, fn):
-            self.fn, self.daemon = fn, False
-
-        def start(self):
-            _FakeStreamer.timer = self
-    clock = iter([100.0, 700.0, 760.0])           # start, the stop signal, after the flush
-    monkeypatch.setattr(mr.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(mr.threading, "Timer", Timer)
-    monkeypatch.setattr(mr.os, "kill", lambda pid, sig: None)
-    monkeypatch.setattr(_FakeStreamer, "files", 1)
-    monkeypatch.setattr(_FakeStreamer, "table", "raw")
-    monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
-    series = tmp_path / "series.json"
-    series.write_text(json.dumps({"groups": {"bybit_b": []}}))
-    monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(tmp_path / "out"), "--series", str(series),
-                                      "--live-data", str(tmp_path / "live")])
-    try:
-        mr.main()
-    finally:
-        _FakeStreamer.timer = None
-    assert "recorded for 10 minutes" in capsys.readouterr().out
