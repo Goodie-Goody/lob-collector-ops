@@ -106,6 +106,31 @@ results could otherwise depend on.
   receive time, microseconds for Tardis.dev; where a unit is not stated, it is read from the first file
   downloaded and recorded with the results.
 
+## Details fixed when the download code was written (29 Dec 2026, before any data was downloaded)
+
+From CryptoHFTData's dataset pages, read again for the download and conversion code (`compare/`).
+
+* **Binance futures' open interest is polled, not 5-minute history.** CryptoHFTData polls it about every
+  5 seconds for the 40 busiest symbols (BTC, ETH and SOL among them) and stores the exchange's time of
+  each value in `timestamp`, as our recorder does. R6 is unchanged: both sources' values go in at the
+  exchange's time, and the minutes where both have one no older than 60 s are compared.
+* **Their files are turned into our raw tables first**, filled the way our recorder fills them for each
+  venue (`compare/to_raw.py`), and then both recordings go through the same export and feature build.
+  The export's own steps (Binance futures' update ids, Kraken's levels pushed out of the 100 recorded,
+  trades sent twice) are then applied to both alike.
+* **Kraken's snapshots are cut to the best 100 levels a side** before that, because the export takes the
+  depth from the snapshot's size. Their book's updates are kept whole and cut by the export. One
+  difference stays: when a level leaves the best 100, Kraken's 100-level feed (ours) names the level
+  that moves up into them, and a book cut from 1,000 levels only has it if an update has touched it
+  since the snapshot. This can only show deep in the book, away from the 2-bp depth and the spread.
+* **Bybit "snapshots" of fewer than 20 levels are dropped from their files and counted**: some of their
+  Bybit files carry a top-of-book feed next to the full book (found in the spot study, maic
+  `drop_top_of_book_snapshots`). Our recorder doesn't subscribe to it.
+* **Symbols are asked for, not assumed**: the download asks CryptoHFTData which symbols each exchange has
+  for each kind of file, and stops before downloading anything if one is missing.
+* **Liquidation files exist only for hours with a liquidation**, so a missing liquidations hour is not a
+  gap. Binance sends at most one liquidation per symbol per second, to them and to us alike.
+
 ## Verdict
 
 Each series gets one of four verdicts, from the rules that apply to it:

@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "./package[features]" pyarrow pytest pyyaml ruff
-      - run: ruff check --isolated --select E9,F collector features tools tests
+      - run: ruff check --isolated --select E9,F collector compare features tools tests
       - run: pytest tests -v
         env:
           PACKAGE_TESTS: package/tests
