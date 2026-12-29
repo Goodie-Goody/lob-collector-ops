@@ -29,8 +29,22 @@ case "$ROLE" in
   second) REBOOT_DAY=Wed ;;      # never the same morning as the main recorder
   *) echo "$APP/role says '$ROLE': it must be main or second"; exit 2 ;;
 esac
-if [ "$ROLE" = second ] && [ -f "$APP/hf_token" ]; then
-  echo "a second recorder holds no Hugging Face token: remove $APP/hf_token first"; exit 1
+if [ "$ROLE" = second ]; then
+  # checked before anything is installed or changed: this server must hold no token, publish
+  # nothing and be in the middle of no upload. Nothing is stopped or removed for you here.
+  for t in hf_token hf_token_features; do
+    if [ -f "$APP/$t" ]; then
+      echo "a second recorder holds no Hugging Face token: remove $APP/$t first"; exit 1
+    fi
+  done
+  for unit in lob-upload.service lob-features.timer lob-features-old.service lob-features-rebuild.service; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null || systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      echo "$unit is still set up here: a second recorder runs no upload or features job."
+      echo "Let a running job finish, then switch it off (features/setup.sh --off, --old-off, --rebuild-off;"
+      echo "for the upload: sudo systemctl disable --now lob-upload.timer), and run this again."
+      exit 1
+    fi
+  done
 fi
 echo "== role: $ROLE"
 
@@ -128,6 +142,10 @@ WantedBy=timers.target
 UNIT
 
 if [ "$ROLE" = main ]; then
+# a server that was a second recorder before: its clean-up deletes days without checking they are
+# uploaded, so it goes before the upload job comes (the service too, in case it is running now)
+sudo systemctl disable --now lob-prune.timer lob-prune.service >/dev/null 2>&1 || true
+sudo rm -f /etc/systemd/system/lob-prune.service /etc/systemd/system/lob-prune.timer
 sudo tee /etc/systemd/system/lob-upload.service >/dev/null <<UNIT
 [Unit]
 Description=lob-collector daily Hugging Face upload

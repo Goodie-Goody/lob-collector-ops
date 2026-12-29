@@ -24,6 +24,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SERIES = HERE.parent / "collector" / "series.json"
+LIVE_DATA = Path.home() / "collector" / "data"     # the recording itself: never measured into
+# as in collector/run_collector.py, so the measurement writes what the live recorder writes
+CHECKPOINT_INTERVAL = 3600
+MAINTENANCE_INTERVAL = 900
 
 
 def sizes(out):
@@ -36,7 +40,15 @@ def sizes(out):
 
 
 def peak_mb():
-    """The most memory this process has used so far (Linux reports it in kB)."""
+    """The most memory this process has used so far, in MB. VmHWM is this process's own peak;
+    ru_maxrss, the fallback where there is no /proc, carries over the peak of whatever started
+    the process (it survives exec), so it can read high."""
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) / 1024                 # kB
+    except OSError:
+        pass
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
@@ -56,10 +68,16 @@ def main():
     ap.add_argument("out_dir", type=Path)
     ap.add_argument("--seconds", type=int, default=3600)
     ap.add_argument("--series", type=Path, default=SERIES)
+    ap.add_argument("--live-data", type=Path, default=LIVE_DATA, help=argparse.SUPPRESS)   # for the tests
     args = ap.parse_args()
     groups = json.loads(args.series.read_text())["groups"]
     if args.group not in groups:
         sys.exit(f"no group {args.group!r} in {args.series}: one of {', '.join(groups)}")
+    out, live = args.out_dir.expanduser().resolve(), args.live_data.expanduser().resolve()
+    if out == live or live in out.parents:
+        # the clean-up on a second recorder counts every file in there: measurement files could
+        # push real days out
+        sys.exit(f"{args.out_dir} is inside the live recording ({live}): give a folder outside it")
     if args.out_dir.exists():
         sys.exit(f"{args.out_dir} already exists: give a new folder, so nothing is mixed up")
     if args.seconds < 600:
@@ -72,20 +90,25 @@ def main():
     stop = threading.Timer(args.seconds, lambda: os.kill(os.getpid(), signal.SIGTERM))
     stop.daemon = True                  # if the recorder stops early, don't wait out the hour
     stop.start()
-    start = time.time()
+    start = time.monotonic()                 # the same clock as the stop timer
     LOBStreamer(
         exchanges=groups[args.group],
         output="local",
         output_dir=str(args.out_dir),
         flush_interval=120,
         max_silence=20,
+        checkpoint_interval=CHECKPOINT_INTERVAL,
+        maintenance_interval=MAINTENANCE_INTERVAL,
         keep_raw=True,
         log_dir=str(args.out_dir / "logs"),
     ).run()
-    took = time.time() - start
+    took = time.monotonic() - start
     print(f"{args.group}: recorded for {took / 60:.0f} minutes")
     print(f"  peak memory {peak_mb():.0f} MB (with keep_raw)")
-    for line in report(sizes(args.out_dir), took):
+    found = sizes(args.out_dir)
+    if not found:
+        sys.exit("nothing was written: no exchange connected, or no message came (see the logs folder)")
+    for line in report(found, took):
         print("  " + line)
 
 

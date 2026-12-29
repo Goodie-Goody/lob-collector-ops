@@ -39,11 +39,11 @@ bash ~/ops/oracle_setup.sh --second
 
 `--second` is remembered in `~/collector/role`, so later runs (`cd ~/ops && git pull && bash oracle_setup.sh`) keep it. In that role the setup:
 
-- refuses to run while `~/collector/hf_token` exists, and installs no upload job;
+- refuses to run while `~/collector/hf_token` or `~/collector/hf_token_features` exists, or while an upload or features job is still set up there (switch those off first), and installs no upload job;
 - checks for a reboot on **Wednesdays** at 05:07 UTC, so the two servers are never down on the same morning;
 - runs `prune_by_space.py` daily at 02:00 UTC: when the raw files pass the limit in `~/collector/prune_gb` (50 GB if there is no such file), it deletes the oldest whole days. Today and yesterday are always kept.
 
-`features/setup.sh` refuses to run on a second recorder. Notifications work the same way as on the main one, once `~/collector/ntfy_topic` is in place; their titles carry the server's name.
+`features/setup.sh` refuses to run on a second recorder. Setting a server up as the main recorder again removes the clean-up first, since it deletes days without checking they are uploaded. Notifications work the same way as on the main one, once `~/collector/ntfy_topic` is in place; their titles carry the server's name.
 
 Before setting up a new server, check from it that every exchange answers: some locations are blocked.
 
@@ -60,7 +60,7 @@ nohup ~/collector/venv/bin/python ~/ops/tools/measure_raw.py bybit_b ~/raw-test 
 tail -f ~/raw-test.log
 ```
 
-Delete `~/raw-test` afterwards.
+It uses the live recorder's settings, refuses a folder inside `~/collector/data`, and fails if nothing was written. Delete `~/raw-test` afterwards.
 
 ## Check that all is well
 

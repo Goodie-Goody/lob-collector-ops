@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from datetime import date
+from pathlib import Path
 
 import pytest
 from conftest import OPS
@@ -91,7 +92,19 @@ def test_without_a_limit_file_the_default_is_used(tmp_path, monkeypatch):
 
 # ── oracle_setup.sh, the role checks (they stop before anything is installed) ────
 
-def _setup(home, *args):
+FAKE_SYSTEMCTL = """#!/bin/sh
+# read-only questions are answered: a unit named in FAKE_ACTIVE is active and enabled
+case "$1" in
+  is-active|is-enabled)
+    for u in $FAKE_ACTIVE; do [ "$u" = "$3" ] && exit 0; done
+    exit 3 ;;
+esac
+echo "SETUP WENT PAST ITS CHECKS: $0 $*"
+exit 99
+"""
+
+
+def _setup(home, *args, active=""):
     text = SETUP.read_text()
     # never run a version that can't be pointed at a test folder: it would install for real
     assert "${LOB_HOME:-/home/ubuntu}" in text, "oracle_setup.sh can't be run in a test folder"
@@ -99,21 +112,42 @@ def _setup(home, *args):
     # that refuses and says so, so the test fails instead of installing on the machine
     fake = home / "fakebin"
     fake.mkdir(exist_ok=True)
-    for cmd in ("sudo", "timedatectl", "apt-get", "systemctl"):
+    for cmd in ("sudo", "timedatectl", "apt-get"):
         (fake / cmd).write_text("#!/bin/sh\necho \"SETUP WENT PAST ITS CHECKS: $0 $*\"\nexit 99\n")
         (fake / cmd).chmod(0o755)
+    (fake / "systemctl").write_text(FAKE_SYSTEMCTL)
+    (fake / "systemctl").chmod(0o755)
     r = subprocess.run(["bash", str(SETUP), *args], capture_output=True, text=True, timeout=30,
-                       env={**os.environ, "LOB_HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}"},
+                       env={**os.environ, "LOB_HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}",
+                            "FAKE_ACTIVE": active},
                        stdin=subprocess.DEVNULL)
     assert "SETUP WENT PAST ITS CHECKS" not in r.stdout + r.stderr, r.stdout + r.stderr
     return r
 
 
-def test_a_second_recorder_refuses_to_set_up_with_a_hugging_face_token(tmp_path):
+@pytest.mark.parametrize("token", ["hf_token", "hf_token_features"])
+def test_a_second_recorder_refuses_to_set_up_with_a_hugging_face_token(tmp_path, token):
     (tmp_path / "collector").mkdir()
-    (tmp_path / "collector" / "hf_token").write_text("not a real token")
+    (tmp_path / "collector" / token).write_text("not a real token")
     r = _setup(tmp_path, "--second")
-    assert r.returncode == 1 and "holds no Hugging Face token" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 1 and f"remove {tmp_path}/collector/{token} first" in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("unit", ["lob-upload.service", "lob-features.timer", "lob-features-old.service",
+                                  "lob-features-rebuild.service"])
+def test_a_second_recorder_refuses_while_an_upload_or_features_job_is_set_up(tmp_path, unit):
+    """Such jobs don't read the role: left in place, they could go on publishing."""
+    (tmp_path / "collector").mkdir()
+    r = _setup(tmp_path, "--second", active=unit)
+    assert r.returncode == 1 and f"{unit} is still set up here" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_main_role_removes_a_clean_up_left_from_a_second_recorder():
+    """The clean-up deletes days without checking they are uploaded: it can't stay once uploads start."""
+    s = SETUP.read_text()
+    main = s[s.index('if [ "$ROLE" = main ]; then\n'):s.index("lob-upload.service >/dev/null <<UNIT")]
+    assert "disable --now lob-prune.timer lob-prune.service" in main
+    assert "rm -f /etc/systemd/system/lob-prune.service /etc/systemd/system/lob-prune.timer" in main
 
 
 def test_the_role_is_remembered_so_a_plain_re_run_stays_a_second_recorder(tmp_path):
@@ -150,7 +184,7 @@ def test_the_features_job_refuses_to_set_up_on_a_second_recorder(tmp_path):
 
 def test_only_the_main_recorder_gets_an_upload_job_and_only_the_second_one_prunes():
     s = SETUP.read_text()
-    main_from = s.index('if [ "$ROLE" = main ]; then\nsudo tee /etc/systemd/system/lob-upload.service')
+    main_from = s.rindex('if [ "$ROLE" = main ]; then\n', 0, s.index("lob-upload.service >/dev/null <<UNIT"))
     other = s.index("\nelse\n", main_from)
     end = s.index("\nfi\n", other)
     assert s.index("lob-upload.timer >/dev/null <<UNIT") < other           # upload units: main only
@@ -181,30 +215,87 @@ def test_the_measurement_reports_each_table_and_the_raw_size_per_day(tmp_path):
     assert lines[-1] == "raw is 3.0 times the parsed tables"
 
 
-@pytest.mark.parametrize("problem", ["unknown group", "folder exists", "too short"])
-def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem):
+@pytest.mark.parametrize("problem,says", [("unknown group", "no group 'nope'"), ("folder exists", "already exists"),
+                                          ("too short", "at least 600"), ("inside the recording", "inside the live recording"),
+                                          ("the recording itself", "inside the live recording")])
+def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem, says):
     series = tmp_path / "series.json"
     series.write_text(json.dumps({"groups": {"bybit_b": []}}))
+    live = tmp_path / "collector" / "data"
+    live.mkdir(parents=True)
     out = tmp_path / "out"
+    if problem == "inside the recording":
+        out = live / "raw-test"
+    elif problem == "the recording itself":
+        out = tmp_path / "collector" / "." / "data"
     args = ["bybit_b", str(out), "--seconds", "3600"]
     if problem == "unknown group":
         args[0] = "nope"
     elif problem == "folder exists":
         out.mkdir()
-    else:
+    elif problem == "too short":
         args[-1] = "60"
-    r = subprocess.run([sys.executable, str(OPS / "tools" / "measure_raw.py"), *args, "--series", str(series)],
-                       capture_output=True, text=True, timeout=30)
-    assert r.returncode != 0 and r.stderr.strip(), r.stdout + r.stderr
+    r = subprocess.run([sys.executable, str(OPS / "tools" / "measure_raw.py"), *args, "--series", str(series),
+                        "--live-data", str(live)], capture_output=True, text=True, timeout=30)
+    assert r.returncode != 0 and says in r.stderr, r.stdout + r.stderr
     assert not (out / "logs").exists()                                    # nothing recorded
 
 
-def test_the_measurement_reports_peak_memory_and_it_counts_what_was_used():
-    """keep_raw holds messages in memory until each flush: the tool reports the peak."""
+def test_the_measurement_writes_what_the_live_recorder_writes():
+    """The same checkpoint and maintenance settings as run_collector.py, or the sizes miss their files."""
+    live = (OPS / "collector" / "run_collector.py").read_text()
     import measure_raw as mr
-    before = mr.peak_mb()
-    block = bytearray(200 * 1024 * 1024)          # 200 MB, touched so it is really in memory
-    for i in range(0, len(block), 4096):
-        block[i] = 1
-    assert mr.peak_mb() >= before and mr.peak_mb() > 200
-    del block
+    assert f"checkpoint_interval={mr.CHECKPOINT_INTERVAL}," in live
+    assert f"maintenance_interval={mr.MAINTENANCE_INTERVAL}," in live
+
+
+class _FakeStreamer:
+    """Stands in for LOBStreamer: writes `files` Parquet files, then returns as a stop would."""
+    files = 0
+
+    def __init__(self, **kw):
+        self.kw = kw
+
+    def run(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        for i in range(self.files):
+            p = Path(self.kw["output_dir"]) / "raw" / "bybit" / "ALL" / f"2026-12-29-12000{i}.parquet"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            pq.write_table(pa.table({"x": [1]}), p)
+
+
+@pytest.mark.parametrize("files,fails", [(0, True), (1, False)])
+def test_a_run_that_wrote_nothing_fails(tmp_path, monkeypatch, capsys, files, fails):
+    import crypto_lob_stream
+    import measure_raw as mr
+    monkeypatch.setattr(_FakeStreamer, "files", files)
+    monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
+    series = tmp_path / "series.json"
+    series.write_text(json.dumps({"groups": {"bybit_b": []}}))
+    monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(tmp_path / "out"), "--series", str(series),
+                                      "--live-data", str(tmp_path / "live")])
+    if fails:
+        with pytest.raises(SystemExit, match="nothing was written"):
+            mr.main()
+    else:
+        def wall_clock():
+            raise AssertionError("the run is timed with the wall clock, which can step: use time.monotonic")
+        monkeypatch.setattr(mr.time, "time", wall_clock)
+        mr.main()
+        assert "GB a day" in capsys.readouterr().out
+
+
+def test_the_measurement_reports_peak_memory_in_megabytes():
+    """keep_raw holds messages in memory until each flush: the tool reports the peak, in MB. In a
+    process of its own, a 200 MB block must raise the peak by about 200: not 1024 times that."""
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import measure_raw as mr\n"
+            "before = mr.peak_mb()\n"
+            "block = bytearray(200 * 1024 * 1024)\n"
+            "for i in range(0, len(block), 4096): block[i] = 1\n"
+            "print(mr.peak_mb() - before)\n")
+    r = subprocess.run([sys.executable, "-c", code, str(OPS / "tools")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    # about 200 when the unit is right; a missing / 1024 gives about 205,000, a double one 0.2. A peak carried
+    # over from the parent (ru_maxrss survives exec, and pytest is large) would hide the block: it gave 0 here
+    assert 150 < float(r.stdout) < 300, r.stdout
