@@ -73,7 +73,10 @@ def main():
     groups = json.loads(args.series.read_text())["groups"]
     if args.group not in groups:
         sys.exit(f"no group {args.group!r} in {args.series}: one of {', '.join(groups)}")
-    out, live = args.out_dir.expanduser().resolve(), args.live_data.expanduser().resolve()
+    # one normalised path for the check and for everything written: checked one way and written
+    # another, a quoted '~/raw-test' passed the check and still landed inside the live data
+    args.out_dir = out = args.out_dir.expanduser().resolve()
+    live = args.live_data.expanduser().resolve()
     if out == live or live in out.parents:
         # the clean-up on a second recorder counts every file in there: measurement files could
         # push real days out

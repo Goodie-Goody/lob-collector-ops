@@ -93,18 +93,24 @@ def test_without_a_limit_file_the_default_is_used(tmp_path, monkeypatch):
 # ── oracle_setup.sh, the role checks (they stop before anything is installed) ────
 
 FAKE_SYSTEMCTL = """#!/bin/sh
-# read-only questions are answered: a unit named in FAKE_ACTIVE is active and enabled
+# read-only questions answered like systemd: is-active from FAKE_ACTIVE; is-enabled says enabled for
+# FAKE_ENABLED, static for FAKE_STATIC (a unit with no [Install], which exits 0 too), else disabled
+for a in "$@"; do unit=$a; done          # the unit is the last word, whatever options come first
 case "$1" in
-  is-active|is-enabled)
-    for u in $FAKE_ACTIVE; do [ "$u" = "$3" ] && exit 0; done
+  is-active)
+    for u in $FAKE_ACTIVE; do [ "$u" = "$unit" ] && exit 0; done
     exit 3 ;;
+  is-enabled)
+    for u in $FAKE_ENABLED; do [ "$u" = "$unit" ] && { echo enabled; exit 0; }; done
+    for u in $FAKE_STATIC; do [ "$u" = "$unit" ] && { echo static; exit 0; }; done
+    echo disabled; exit 1 ;;
 esac
 echo "SETUP WENT PAST ITS CHECKS: $0 $*"
 exit 99
 """
 
 
-def _setup(home, *args, active=""):
+def _setup(home, *args, active="", enabled="", static="", past_checks=False):
     text = SETUP.read_text()
     # never run a version that can't be pointed at a test folder: it would install for real
     assert "${LOB_HOME:-/home/ubuntu}" in text, "oracle_setup.sh can't be run in a test folder"
@@ -119,9 +125,10 @@ def _setup(home, *args, active=""):
     (fake / "systemctl").chmod(0o755)
     r = subprocess.run(["bash", str(SETUP), *args], capture_output=True, text=True, timeout=30,
                        env={**os.environ, "LOB_HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}",
-                            "FAKE_ACTIVE": active},
+                            "FAKE_ACTIVE": active, "FAKE_ENABLED": enabled, "FAKE_STATIC": static},
                        stdin=subprocess.DEVNULL)
-    assert "SETUP WENT PAST ITS CHECKS" not in r.stdout + r.stderr, r.stdout + r.stderr
+    went_past = "SETUP WENT PAST ITS CHECKS" in r.stdout + r.stderr
+    assert went_past is past_checks, r.stdout + r.stderr
     return r
 
 
@@ -133,13 +140,27 @@ def test_a_second_recorder_refuses_to_set_up_with_a_hugging_face_token(tmp_path,
     assert r.returncode == 1 and f"remove {tmp_path}/collector/{token} first" in r.stdout, r.stdout + r.stderr
 
 
-@pytest.mark.parametrize("unit", ["lob-upload.service", "lob-features.timer", "lob-features-old.service",
-                                  "lob-features-rebuild.service"])
-def test_a_second_recorder_refuses_while_an_upload_or_features_job_is_set_up(tmp_path, unit):
-    """Such jobs don't read the role: left in place, they could go on publishing."""
+UNITS = ["lob-upload.timer", "lob-upload.service", "lob-features.timer", "lob-features.service",
+         "lob-features-old.service", "lob-features-rebuild.service"]
+
+
+@pytest.mark.parametrize("state", ["active", "enabled"])
+@pytest.mark.parametrize("unit", UNITS)
+def test_a_second_recorder_refuses_while_an_upload_or_features_job_is_set_up(tmp_path, unit, state):
+    """Such jobs don't read the role: running or enabled, they could go on publishing. Active and
+    enabled are checked apart, so neither half of the guard can go unnoticed."""
     (tmp_path / "collector").mkdir()
-    r = _setup(tmp_path, "--second", active=unit)
+    r = _setup(tmp_path, "--second", **{state: unit})
     assert r.returncode == 1 and f"{unit} is still set up here" in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("unit", ["lob-upload.service", "lob-features.service"])
+def test_a_static_service_that_is_not_running_does_not_stop_the_setup(tmp_path, unit):
+    """A unit with no [Install] says "static" to is-enabled, for ever: once its timer is off and it isn't
+    running, the setup goes on (here, past its checks to the fake sudo), or the recovery it asks for
+    could never work."""
+    (tmp_path / "collector").mkdir()
+    _setup(tmp_path, "--second", static=unit, past_checks=True)
 
 
 def test_the_main_role_removes_a_clean_up_left_from_a_second_recorder():
@@ -252,9 +273,11 @@ def test_the_measurement_writes_what_the_live_recorder_writes():
 class _FakeStreamer:
     """Stands in for LOBStreamer: writes `files` Parquet files, then returns as a stop would."""
     files = 0
+    last_kw = None
 
     def __init__(self, **kw):
         self.kw = kw
+        _FakeStreamer.last_kw = kw
 
     def run(self):
         import pyarrow as pa
@@ -284,6 +307,11 @@ def test_a_run_that_wrote_nothing_fails(tmp_path, monkeypatch, capsys, files, fa
         monkeypatch.setattr(mr.time, "time", wall_clock)
         mr.main()
         assert "GB a day" in capsys.readouterr().out
+        live = (OPS / "collector" / "run_collector.py").read_text()
+        kw = _FakeStreamer.last_kw                      # what the recorder was really given
+        assert f"checkpoint_interval={kw['checkpoint_interval']}," in live
+        assert f"maintenance_interval={kw['maintenance_interval']}," in live
+        assert kw["keep_raw"] is True
 
 
 def test_the_measurement_reports_peak_memory_in_megabytes():
@@ -299,3 +327,23 @@ def test_the_measurement_reports_peak_memory_in_megabytes():
     # about 200 when the unit is right; a missing / 1024 gives about 205,000, a double one 0.2. A peak carried
     # over from the parent (ru_maxrss survives exec, and pytest is large) would hide the block: it gave 0 here
     assert 150 < float(r.stdout) < 300, r.stdout
+
+
+def test_a_quoted_tilde_is_written_where_it_was_checked(tmp_path, monkeypatch):
+    """Run from inside the live data with '~/raw-test' in quotes: checked as ~/raw-test, it must be
+    written there too, not to ./~/raw-test inside the live data."""
+    import crypto_lob_stream
+    import measure_raw as mr
+    home, live = tmp_path / "home", tmp_path / "home" / "collector" / "data"
+    live.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(live)
+    monkeypatch.setattr(_FakeStreamer, "files", 1)
+    monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
+    series = tmp_path / "series.json"
+    series.write_text(json.dumps({"groups": {"bybit_b": []}}))
+    monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", "~/raw-test", "--series", str(series),
+                                      "--live-data", str(live)])
+    mr.main()
+    assert (home / "raw-test" / "raw").is_dir()
+    assert not (live / "~").exists()

@@ -37,11 +37,16 @@ if [ "$ROLE" = second ]; then
       echo "a second recorder holds no Hugging Face token: remove $APP/$t first"; exit 1
     fi
   done
-  for unit in lob-upload.service lob-features.timer lob-features-old.service lob-features-rebuild.service; do
-    if systemctl is-active --quiet "$unit" 2>/dev/null || systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+  # Set up = running now, or enabled to start by itself. A static unit (no [Install]: the upload and
+  # nightly features services, started by their timers) says "static" to is-enabled, which is not
+  # "enabled": it counts only while it runs, so switching its timer off is enough.
+  for unit in lob-upload.timer lob-upload.service lob-features.timer lob-features.service \
+              lob-features-old.service lob-features-rebuild.service; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null || [ "$(systemctl is-enabled "$unit" 2>/dev/null)" = enabled ]; then
       echo "$unit is still set up here: a second recorder runs no upload or features job."
       echo "Let a running job finish, then switch it off (features/setup.sh --off, --old-off, --rebuild-off;"
-      echo "for the upload: sudo systemctl disable --now lob-upload.timer), and run this again."
+      echo "for the upload: sudo systemctl disable --now lob-upload.timer; a job still running after its timer"
+      echo "is off: sudo systemctl stop $unit), and run this again."
       exit 1
     fi
   done
