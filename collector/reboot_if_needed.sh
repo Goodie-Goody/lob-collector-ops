@@ -44,7 +44,7 @@ echo "rebooting for: $why"
 as=""
 if [ "$(id -u)" = 0 ]; then as=${NOTIFY_USER:+runuser -u $NOTIFY_USER --}; fi
 if [ "$(id -u)" = 0 ] && [ -z "$as" ]; then echo "no NOTIFY_USER: no notice"; else
-(cd "$APP" 2>/dev/null && $as timeout "${NOTIFY_SECS:-30}" "$APP/venv/bin/python" -c 'import sys, notify; notify.send("Oracle rebooting for updates", sys.argv[1])' \
+(cd "$APP" 2>/dev/null && $as timeout "${NOTIFY_SECS:-30}" "$APP/venv/bin/python" -c 'import sys, notify; notify.send("Rebooting for updates", sys.argv[1])' \
    "Restart needed for: $why. The recorder starts again by itself; the gap is recorded.") || true
 fi
 # systemctl only queues the reboot. The lock stays held until shutdown stops this unit, which

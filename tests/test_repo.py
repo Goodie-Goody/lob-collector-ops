@@ -387,3 +387,11 @@ def test_the_manual_features_build_takes_the_same_lock():
     readme = (OPS / "README.md").read_text()
     line = next(x for x in readme.splitlines() if "features_daily.py --day" in x and "--no-upload" in x)
     assert line.startswith("flock -s ~/collector/jobs.lock "), line
+
+
+def test_the_reboot_notice_names_no_provider():
+    """The notice title already carries the server's name (notify.py); the script runs on servers at
+    more than one provider, so its own words name none."""
+    script = (OPS / "collector" / "reboot_if_needed.sh").read_text()
+    sent = re.search(r'notify\.send\("([^"]+)"', script)
+    assert sent and sent.group(1) == "Rebooting for updates"
