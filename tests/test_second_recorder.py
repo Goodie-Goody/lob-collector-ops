@@ -319,7 +319,7 @@ HOUR_MS = 1_798_545_600_000                # 29 Dec 2026 04:00 UTC
 class _FakeStreamer:
     """Stands in for LOBStreamer: writes the tables it is given ({table: [row times in ms]}), fires the
     stop timer mid-run unless told not to (as an early Ctrl+C would), then returns as a stop would."""
-    tables, fire, last_kw, timer = {}, True, None, None
+    tables, fire, last_kw, timer, delay = {}, True, None, None, None
 
     def __init__(self, **kw):
         self.kw = kw
@@ -340,6 +340,7 @@ class _Timer:
     """threading.Timer, but fired by the fake streamer during its run."""
     def __init__(self, secs, fn):
         self.fn, self.daemon = fn, False
+        _FakeStreamer.delay = secs
 
     def start(self):
         _FakeStreamer.timer = self
@@ -348,12 +349,13 @@ class _Timer:
 GOOD = {"raw": [HOUR_MS + 1], "checkpoints": [HOUR_MS + 10_500, HOUR_MS + 10_900]}    # one checkpoint, two assets
 
 
-def _measure(tmp_path, monkeypatch, tables, fire=True, clock=None, series_extra=None, out=None):
+def _measure(tmp_path, monkeypatch, tables, fire=True, clock=None, series_extra=None, out=None, seconds=None):
     import crypto_lob_stream
     import measure_raw as mr
     monkeypatch.setattr(_FakeStreamer, "tables", tables)
     monkeypatch.setattr(_FakeStreamer, "fire", fire)
     monkeypatch.setattr(_FakeStreamer, "timer", None)
+    monkeypatch.setattr(_FakeStreamer, "delay", None)
     monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
     monkeypatch.setattr(mr.threading, "Timer", _Timer)
     monkeypatch.setattr(mr.os, "kill", lambda pid, sig: None)
@@ -363,7 +365,7 @@ def _measure(tmp_path, monkeypatch, tables, fire=True, clock=None, series_extra=
     series = tmp_path / "series.json"
     series.write_text(json.dumps({"groups": {"bybit_b": []}, **(series_extra or {})}))
     monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(out or tmp_path / "out"), "--series", str(series),
-                                      "--live-data", str(tmp_path / "live")])
+                                      "--live-data", str(tmp_path / "live")] + (["--seconds", str(seconds)] if seconds else []))
     mr.main()
     return mr
 
@@ -385,8 +387,9 @@ def test_a_run_stopped_before_its_time_fails(tmp_path, monkeypatch):
 
 
 def test_a_full_run_reports_with_the_live_recorders_settings(tmp_path, monkeypatch, capsys):
-    _measure(tmp_path, monkeypatch, GOOD, series_extra={"flush_interval": 30})
+    mr = _measure(tmp_path, monkeypatch, GOOD, series_extra={"flush_interval": 30})
     assert "GB a day" in capsys.readouterr().out
+    assert _FakeStreamer.delay == mr.MIN_SECONDS                 # the stop timer runs the default length
     live = (OPS / "collector" / "run_collector.py").read_text()
     kw = _FakeStreamer.last_kw                       # what the recorder was really given
     assert f"checkpoint_interval={kw['checkpoint_interval']}," in live
@@ -406,19 +409,40 @@ def test_the_rate_counts_recording_time_not_the_final_flush(tmp_path, monkeypatc
     assert given == [600.0]
 
 
-def test_checkpoints_are_counted_from_the_data_and_scaled_by_the_day(tmp_path):
-    """Two checkpoints (each with two assets' rows) in a run: their day is the size of one times 24,
-    not a rate over the run's seconds."""
-    import measure_raw as mr
+def test_the_stop_timer_runs_for_the_seconds_asked(tmp_path, monkeypatch):
+    _measure(tmp_path, monkeypatch, GOOD, seconds=7200)
+    assert _FakeStreamer.delay == 7200
+
+
+def _checkpoint_file(root, asset, times, rows=1):
     import pyarrow as pa
     import pyarrow.parquet as pq
-    times = [HOUR_MS + 10_200, HOUR_MS + 10_700, HOUR_MS + 3_610_100, HOUR_MS + 3_610_800]
-    p = tmp_path / "checkpoints" / "bybit" / "BTCUSDT" / "f.parquet"
+    p = root / "checkpoints" / "bybit" / asset / "f.parquet"
     p.parent.mkdir(parents=True)
-    pq.write_table(pa.table({"timestamp_ms": pa.array(times, pa.int64())}), p)
-    assert mr.checkpoints_taken(tmp_path) == 2
-    line = mr.report({"checkpoints": 2_000_000_000}, 3660, 2)[0]
-    assert "24.00 GB a day" in line and "(2 in the run, 24 a day)" in line           # 1 GB each, 24 a day
+    pq.write_table(pa.table({"timestamp_ms": pa.array([t for t in times for _ in range(rows)], pa.int64())}), p)
+    return p.stat().st_size
+
+
+def test_checkpoints_are_counted_from_the_data_and_scaled_by_the_day(tmp_path):
+    """Two checkpoints of one asset in a run: its day is the size of one times 24, not a rate over
+    the run's seconds."""
+    import measure_raw as mr
+    size = _checkpoint_file(tmp_path, "BTCUSDT", [HOUR_MS + 10_200, HOUR_MS + 10_700, HOUR_MS + 3_610_100, HOUR_MS + 3_610_800])
+    assert mr.checkpoint_counts(tmp_path) == {"bybit/BTCUSDT": (2, size)}
+    line = mr.report({"checkpoints": 2_000_000_000}, 3660, {"bybit/BTCUSDT": (2, 2_000_000_000)})[0]
+    assert "24.00 GB a day" in line and "(2 per asset in the run, 24 a day)" in line      # 1 GB each, 24 a day
+
+
+def test_an_asset_missing_from_a_checkpoint_doesnt_lower_the_estimate(tmp_path):
+    """A fetch timed out for one asset: the slot holds BTC's book and not ETH's. Each asset is scaled by
+    its own count, so the missing book adds nothing and takes nothing away."""
+    import measure_raw as mr
+    btc = _checkpoint_file(tmp_path, "BTCUSDT", [HOUR_MS + 10_200, HOUR_MS + 3_610_100], rows=200)
+    eth = _checkpoint_file(tmp_path, "ETHUSDT", [HOUR_MS + 10_300], rows=200)                # missed the second
+    counts = mr.checkpoint_counts(tmp_path)
+    assert counts == {"bybit/BTCUSDT": (2, btc), "bybit/ETHUSDT": (1, eth)}
+    line = mr.report({"checkpoints": 2_500_000_000}, 7260, {"bybit/BTCUSDT": (2, 2_000_000_000), "bybit/ETHUSDT": (1, 500_000_000)})[0]
+    assert "36.00 GB a day" in line and "(1-2 per asset in the run, 24 a day)" in line   # (1 + 0.5) GB x 24; one count for both gives 30
 
 
 def test_the_measurement_reports_peak_memory_in_megabytes():

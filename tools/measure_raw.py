@@ -57,25 +57,33 @@ def peak_mb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
-def checkpoints_taken(out) -> int:
-    """How many checkpoints the run holds: their rows' times, by the slot each was asked for in."""
+def checkpoint_counts(out) -> dict:
+    """{series folder: (checkpoints, bytes)} for each asset's checkpoint files. Counted per asset: when a
+    fetch times out the recorder keeps the books that came, so a slot can hold some assets and not
+    others, and one count for all would make a partial slot lower the estimate."""
     import pyarrow.parquet as pq
-    slots = set()
-    for p in (out / "checkpoints").rglob("*.parquet") if (out / "checkpoints").is_dir() else []:
+    root = out / "checkpoints"
+    per = {}
+    for p in root.rglob("*.parquet") if root.is_dir() else []:
+        key = p.parent.relative_to(root).as_posix()           # exchange/asset (Kraken's BTC/USD nests)
+        slots, size = per.get(key, (set(), 0))
         for ms in pq.read_table(p, columns=["timestamp_ms"]).column("timestamp_ms").to_pylist():
             slots.add((ms // 1000 - CHECKPOINT_AT) // CHECKPOINT_INTERVAL)
-    return len(slots)
+        per[key] = (slots, size + p.stat().st_size)
+    return {k: (len(s), b) for k, (s, b) in per.items() if s}
 
 
-def report(found, seconds, checkpoints=0):
-    """Each table's size, and per day. Checkpoints aren't a steady rate: a run holds a whole number
-    of them, so their day is the size of one times the checkpoints a day."""
+def report(found, seconds, checkpoints=None):
+    """Each table's size, and per day. Checkpoints aren't a steady rate: a run holds a whole number of
+    them, so each asset's day is the size of one of its checkpoints times the checkpoints a day."""
     lines = []
     per_day_cp = 86400 // CHECKPOINT_INTERVAL
     for table, size in sorted(found.items(), key=lambda kv: -kv[1]):
         if table == "checkpoints" and checkpoints:
-            day = size / checkpoints * per_day_cp
-            note = f"   ({checkpoints} in the run, {per_day_cp} a day)"
+            day = sum(b / n * per_day_cp for n, b in checkpoints.values())
+            counts = sorted({n for n, _ in checkpoints.values()})
+            many = f"{counts[0]}-{counts[-1]}" if len(counts) > 1 else f"{counts[0]}"
+            note = f"   ({many} per asset in the run, {per_day_cp} a day)"
         else:
             day, note = size * 86400 / seconds, ""
         lines.append(f"{table:<20} {size / 1e6:10.1f} MB   {day / 1e9:7.2f} GB a day{note}")
@@ -146,10 +154,10 @@ def main():
     if not found.get("raw"):
         # a connection log alone is no measurement: the raw table is the one this is for
         sys.exit("no raw messages were written: no exchange connected, or no message came (see the logs folder)")
-    n_cp = checkpoints_taken(args.out_dir)
-    if not n_cp:
+    cps = checkpoint_counts(args.out_dir)
+    if not cps:
         sys.exit("no checkpoint was completed in the run: its size per day can't be told (see the logs folder)")
-    for line in report(found, took, n_cp):
+    for line in report(found, took, cps):
         print("  " + line)
 
 
