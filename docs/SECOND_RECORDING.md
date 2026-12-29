@@ -28,6 +28,18 @@ stretch with no data of ours, 31 Oct to 6 Dec, and can't be moved.)
 **Before computing anything:** list every known incident in our recording in the window (restarts,
 deploys, outages) from `coverage` and `connections`, and add the list here.
 
+**The incidents, listed 29 Dec 2026, before anything was compared** (every one, with its time and
+reason, in [SECOND_RECORDING_INCIDENTS.md](SECOND_RECORDING_INCIDENTS.md)):
+
+* **The recorder started seven times**, each group coming back within about two minutes: 18 Dec 11:21,
+  20 Dec 17:21 and 22:53, 23 Dec 23:32, 24 Dec 06:34, 25 Dec 06:56 and 15:10 (UTC).
+* **Reconnects after a dropped connection**, nearly all "no close frame": Bybit 25, Kraken 15, Binance
+  futures 7 (one of them its funding and liquidation feed).
+* **Outages** (no book message on the exchange's clock): at most 109 s at a time (Binance futures,
+  23 Dec), each series available at least 99.82% of every day. 26 Dec has none.
+* **No connection log or snapshot** on days with no reconnect (Binance futures on 22 and 26 Dec,
+  every venue on 26 Dec): nothing happened to log. Each book carries on from the day before.
+
 ## How
 
 Both recordings go through the same book rebuild and per-minute features (crypto-lob-stream's own),
