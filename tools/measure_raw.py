@@ -7,7 +7,7 @@ keep_raw costs memory as well as disk: compare the peak with the group's memory 
 Run it on the second recorder, never on lob-collector: it opens its own connections and
 writes nothing near the real recording.
 
-  measure_raw.py GROUP OUT_DIR [--seconds 3600]
+  measure_raw.py GROUP OUT_DIR [--seconds 3600]   (at least 3600: one checkpoint interval)
 
 GROUP is a group in collector/series.json (say bybit_b); OUT_DIR must not exist yet.
 Delete OUT_DIR afterwards: the files are only for the measurement.
@@ -83,14 +83,22 @@ def main():
         sys.exit(f"{args.out_dir} is inside the live recording ({live}): give a folder outside it")
     if args.out_dir.exists():
         sys.exit(f"{args.out_dir} already exists: give a new folder, so nothing is mixed up")
-    if args.seconds < 600:
-        sys.exit("--seconds: at least 600, or the sizes say little about a whole day")
+    if args.seconds < CHECKPOINT_INTERVAL:
+        # the recorder writes a full book every checkpoint interval: a shorter run catches one or
+        # none, and scaling that to a day says 144 or 0 where the recorder writes 24
+        sys.exit(f"--seconds: at least {CHECKPOINT_INTERVAL}, one checkpoint interval, so the run holds the "
+                 "share of checkpoints a day holds")
     args.out_dir.mkdir(parents=True)
 
     from crypto_lob_stream import LOBStreamer
 
     # stop the same way systemd does, so the last buffers are written before the sizes are read
-    stop = threading.Timer(args.seconds, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    stopped = []                              # when recording stopped: the final flush isn't recording time
+
+    def stop_now():
+        stopped.append(time.monotonic())
+        os.kill(os.getpid(), signal.SIGTERM)
+    stop = threading.Timer(args.seconds, stop_now)
     stop.daemon = True                  # if the recorder stops early, don't wait out the hour
     stop.start()
     start = time.monotonic()                 # the same clock as the stop timer
@@ -105,12 +113,13 @@ def main():
         keep_raw=True,
         log_dir=str(args.out_dir / "logs"),
     ).run()
-    took = time.monotonic() - start
+    took = (stopped[0] if stopped else time.monotonic()) - start
     print(f"{args.group}: recorded for {took / 60:.0f} minutes")
     print(f"  peak memory {peak_mb():.0f} MB (with keep_raw)")
     found = sizes(args.out_dir)
-    if not found:
-        sys.exit("nothing was written: no exchange connected, or no message came (see the logs folder)")
+    if not found.get("raw"):
+        # a connection log alone is no measurement: the raw table is the one this is for
+        sys.exit("no raw messages were written: no exchange connected, or no message came (see the logs folder)")
     for line in report(found, took):
         print("  " + line)
 

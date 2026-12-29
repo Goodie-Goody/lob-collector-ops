@@ -60,7 +60,7 @@ nohup ~/collector/venv/bin/python ~/ops/tools/measure_raw.py bybit_b ~/raw-test 
 tail -f ~/raw-test.log
 ```
 
-It uses the live recorder's settings, refuses a folder inside `~/collector/data`, and fails if nothing was written. Delete `~/raw-test` afterwards.
+It uses the live recorder's settings, runs for at least an hour (one checkpoint interval, so a day's share of full books is in it), refuses a folder inside `~/collector/data`, and fails if no raw messages were written. Delete `~/raw-test` afterwards.
 
 ## Check that all is well
 

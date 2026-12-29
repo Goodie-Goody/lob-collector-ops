@@ -93,10 +93,15 @@ def test_without_a_limit_file_the_default_is_used(tmp_path, monkeypatch):
 # ── oracle_setup.sh, the role checks (they stop before anything is installed) ────
 
 FAKE_SYSTEMCTL = """#!/bin/sh
-# read-only questions answered like systemd: is-active from FAKE_ACTIVE; is-enabled says enabled for
+# read-only questions answered like systemd: show -p ActiveState says active for FAKE_ACTIVE and
+# activating for FAKE_ACTIVATING (a oneshot job while it runs); is-enabled says enabled for
 # FAKE_ENABLED, static for FAKE_STATIC (a unit with no [Install], which exits 0 too), else disabled
 for a in "$@"; do unit=$a; done          # the unit is the last word, whatever options come first
 case "$1" in
+  show)
+    for u in $FAKE_ACTIVE; do [ "$u" = "$unit" ] && { echo active; exit 0; }; done
+    for u in $FAKE_ACTIVATING; do [ "$u" = "$unit" ] && { echo activating; exit 0; }; done
+    echo inactive; exit 0 ;;
   is-active)
     for u in $FAKE_ACTIVE; do [ "$u" = "$unit" ] && exit 0; done
     exit 3 ;;
@@ -115,12 +120,14 @@ FAKE_CURL = """#!/bin/sh
 # FAKE_CURL_DOWN urls never answer (curl writes 000), every other url says {} with HTTP 200
 for a in "$@"; do url=$a; done
 for u in $FAKE_CURL_BLOCKED; do [ "$u" = "$url" ] && { printf '{"msg":"Service unavailable from a restricted location"}\\n451'; exit 0; }; done
+for u in $FAKE_CURL_BLOCKED_200; do [ "$u" = "$url" ] && { printf '{"msg":"Service unavailable from a restricted location"}\\n200'; exit 0; }; done
 for u in $FAKE_CURL_DOWN; do [ "$u" = "$url" ] && { printf '\\n000'; exit 28; }; done
 printf '{}\\n200'
 """
 
 
-def _setup(home, *args, active="", enabled="", static="", past_checks=False, blocked="", down=""):
+def _setup(home, *args, active="", activating="", enabled="", static="", past_checks=False, blocked="", down="",
+           blocked_200=""):
     text = SETUP.read_text()
     # never run a version that can't be pointed at a test folder: it would install for real
     assert "${LOB_HOME:-/home/ubuntu}" in text, "oracle_setup.sh can't be run in a test folder"
@@ -138,7 +145,8 @@ def _setup(home, *args, active="", enabled="", static="", past_checks=False, blo
     r = subprocess.run(["bash", str(SETUP), *args], capture_output=True, text=True, timeout=30,
                        env={**os.environ, "LOB_HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}",
                             "FAKE_ACTIVE": active, "FAKE_ENABLED": enabled, "FAKE_STATIC": static,
-                            "FAKE_CURL_BLOCKED": blocked, "FAKE_CURL_DOWN": down},
+                            "FAKE_CURL_BLOCKED": blocked, "FAKE_CURL_DOWN": down, "FAKE_CURL_BLOCKED_200": blocked_200,
+                            "FAKE_ACTIVATING": activating},
                        stdin=subprocess.DEVNULL)
     went_past = "SETUP WENT PAST ITS CHECKS" in r.stdout + r.stderr
     assert went_past is past_checks, r.stdout + r.stderr
@@ -157,7 +165,7 @@ UNITS = ["lob-upload.timer", "lob-upload.service", "lob-features.timer", "lob-fe
          "lob-features-old.service", "lob-features-rebuild.service"]
 
 
-@pytest.mark.parametrize("state", ["active", "enabled"])
+@pytest.mark.parametrize("state", ["active", "activating", "enabled"])
 @pytest.mark.parametrize("unit", UNITS)
 def test_a_second_recorder_refuses_while_an_upload_or_features_job_is_set_up(tmp_path, unit, state):
     """Such jobs don't read the role: running or enabled, they could go on publishing. Active and
@@ -180,12 +188,15 @@ BINANCE = "https://api.binance.com/api/v3/ping"
 KRAKEN = "https://api.kraken.com/0/public/Time"
 
 
-@pytest.mark.parametrize("blocked,down,named", [(BINANCE, "", BINANCE), ("", KRAKEN, KRAKEN)],
-                         ids=["a location Binance blocks", "an exchange that never answers"])
-def test_a_second_recorder_refuses_when_an_exchange_cant_be_reached(tmp_path, blocked, down, named):
-    """#47: every exchange is checked from the new server before anything is installed."""
+@pytest.mark.parametrize("blocked,down,blocked_200,named", [(BINANCE, "", "", BINANCE), ("", KRAKEN, "", KRAKEN),
+                                                            ("", "", BINANCE, BINANCE)],
+                         ids=["a location Binance blocks", "an exchange that never answers",
+                              "restricted, though HTTP 200"])
+def test_a_second_recorder_refuses_when_an_exchange_cant_be_reached(tmp_path, blocked, down, blocked_200, named):
+    """#47: every exchange is checked from the new server before anything is installed. The status and
+    the words are each checked: one case only says "restricted", with HTTP 200."""
     (tmp_path / "collector").mkdir()
-    r = _setup(tmp_path, "--second", blocked=blocked, down=down)
+    r = _setup(tmp_path, "--second", blocked=blocked, down=down, blocked_200=blocked_200)
     assert r.returncode == 1 and "can't be reached from this server" in r.stdout and named in r.stdout, r.stdout
 
 
@@ -269,7 +280,7 @@ def test_the_measurement_reports_each_table_and_the_raw_size_per_day(tmp_path):
 
 
 @pytest.mark.parametrize("problem,says", [("unknown group", "no group 'nope'"), ("folder exists", "already exists"),
-                                          ("too short", "at least 600"), ("inside the recording", "inside the live recording"),
+                                          ("too short", "at least 3600"), ("inside the recording", "inside the live recording"),
                                           ("the recording itself", "inside the live recording")])
 def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem, says):
     series = tmp_path / "series.json"
@@ -287,7 +298,7 @@ def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem
     elif problem == "folder exists":
         out.mkdir()
     elif problem == "too short":
-        args[-1] = "60"
+        args[-1] = "1800"            # under one checkpoint interval, over the old 600: only the new limit refuses it
     r = subprocess.run([sys.executable, str(OPS / "tools" / "measure_raw.py"), *args, "--series", str(series),
                         "--live-data", str(live)], capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and says in r.stderr, r.stdout + r.stderr
@@ -303,9 +314,12 @@ def test_the_measurement_writes_what_the_live_recorder_writes():
 
 
 class _FakeStreamer:
-    """Stands in for LOBStreamer: writes `files` Parquet files, then returns as a stop would."""
+    """Stands in for LOBStreamer: writes `files` Parquet files to `table`, fires the stop timer if one
+    was started (as the real one would fire mid-run), then returns as a stop would."""
     files = 0
+    table = "raw"
     last_kw = None
+    timer = None
 
     def __init__(self, **kw):
         self.kw = kw
@@ -315,23 +329,27 @@ class _FakeStreamer:
         import pyarrow as pa
         import pyarrow.parquet as pq
         for i in range(self.files):
-            p = Path(self.kw["output_dir"]) / "raw" / "bybit" / "ALL" / f"2026-12-29-12000{i}.parquet"
+            p = Path(self.kw["output_dir"]) / self.table / "bybit" / "ALL" / f"2026-12-29-12000{i}.parquet"
             p.parent.mkdir(parents=True, exist_ok=True)
             pq.write_table(pa.table({"x": [1]}), p)
+        if _FakeStreamer.timer is not None:
+            _FakeStreamer.timer.fn()
 
 
-@pytest.mark.parametrize("files,fails", [(0, True), (1, False)])
-def test_a_run_that_wrote_nothing_fails(tmp_path, monkeypatch, capsys, files, fails):
+@pytest.mark.parametrize("files,table,fails", [(0, "raw", True), (1, "connections", True), (1, "raw", False)],
+                         ids=["nothing", "only a connection log", "raw messages"])
+def test_a_run_that_wrote_nothing_fails(tmp_path, monkeypatch, capsys, files, table, fails):
     import crypto_lob_stream
     import measure_raw as mr
     monkeypatch.setattr(_FakeStreamer, "files", files)
+    monkeypatch.setattr(_FakeStreamer, "table", table)
     monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
     series = tmp_path / "series.json"
     series.write_text(json.dumps({"groups": {"bybit_b": []}}))
     monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(tmp_path / "out"), "--series", str(series),
                                       "--live-data", str(tmp_path / "live")])
     if fails:
-        with pytest.raises(SystemExit, match="nothing was written"):
+        with pytest.raises(SystemExit, match="no raw messages were written"):
             mr.main()
     else:
         def wall_clock():
@@ -379,3 +397,33 @@ def test_a_quoted_tilde_is_written_where_it_was_checked(tmp_path, monkeypatch):
     mr.main()
     assert (home / "raw-test" / "raw").is_dir()
     assert not (live / "~").exists()
+
+
+def test_the_rate_counts_recording_time_not_the_final_flush(tmp_path, monkeypatch, capsys):
+    """The stop timer fires after 600 s of recording; the flush after it takes another 60. Per-day figures
+    divide by the 600."""
+    import crypto_lob_stream
+    import measure_raw as mr
+
+    class Timer:                                  # fired by the fake streamer during its run
+        def __init__(self, secs, fn):
+            self.fn, self.daemon = fn, False
+
+        def start(self):
+            _FakeStreamer.timer = self
+    clock = iter([100.0, 700.0, 760.0])           # start, the stop signal, after the flush
+    monkeypatch.setattr(mr.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mr.threading, "Timer", Timer)
+    monkeypatch.setattr(mr.os, "kill", lambda pid, sig: None)
+    monkeypatch.setattr(_FakeStreamer, "files", 1)
+    monkeypatch.setattr(_FakeStreamer, "table", "raw")
+    monkeypatch.setattr(crypto_lob_stream, "LOBStreamer", _FakeStreamer)
+    series = tmp_path / "series.json"
+    series.write_text(json.dumps({"groups": {"bybit_b": []}}))
+    monkeypatch.setattr(sys, "argv", ["measure_raw.py", "bybit_b", str(tmp_path / "out"), "--series", str(series),
+                                      "--live-data", str(tmp_path / "live")])
+    try:
+        mr.main()
+    finally:
+        _FakeStreamer.timer = None
+    assert "recorded for 10 minutes" in capsys.readouterr().out
