@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""How much disk the raw exchange messages would take: record one group with keep_raw for a
-while, into a folder of its own, then report the size of each table and the raw table per day.
+"""How much disk and memory the raw exchange messages would take: record one group with
+keep_raw for a while, into a folder of its own, then report the size of each table per day and
+the most memory the process used. Messages wait in memory until each flush (every 120 s), so
+keep_raw costs memory as well as disk: compare the peak with the group's memory without it.
 
 Run it on the second recorder, never on lob-collector: it opens its own connections and
 writes nothing near the real recording.
@@ -13,6 +15,7 @@ Delete OUT_DIR afterwards: the files are only for the measurement.
 import argparse
 import json
 import os
+import resource
 import signal
 import sys
 import threading
@@ -30,6 +33,11 @@ def sizes(out):
         table = p.relative_to(out).parts[0]
         found[table] = found.get(table, 0) + p.stat().st_size
     return found
+
+
+def peak_mb():
+    """The most memory this process has used so far (Linux reports it in kB)."""
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
 def report(found, seconds):
@@ -76,6 +84,7 @@ def main():
     ).run()
     took = time.time() - start
     print(f"{args.group}: recorded for {took / 60:.0f} minutes")
+    print(f"  peak memory {peak_mb():.0f} MB (with keep_raw)")
     for line in report(sizes(args.out_dir), took):
         print("  " + line)
 

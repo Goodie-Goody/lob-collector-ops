@@ -197,3 +197,14 @@ def test_the_measurement_refuses_before_connecting_to_anything(tmp_path, problem
                        capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and r.stderr.strip(), r.stdout + r.stderr
     assert not (out / "logs").exists()                                    # nothing recorded
+
+
+def test_the_measurement_reports_peak_memory_and_it_counts_what_was_used():
+    """keep_raw holds messages in memory until each flush: the tool reports the peak."""
+    import measure_raw as mr
+    before = mr.peak_mb()
+    block = bytearray(200 * 1024 * 1024)          # 200 MB, touched so it is really in memory
+    for i in range(0, len(block), 4096):
+        block[i] = 1
+    assert mr.peak_mb() >= before and mr.peak_mb() > 200
+    del block
