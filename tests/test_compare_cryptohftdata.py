@@ -195,6 +195,7 @@ def test_downloads_are_saved_and_missing_hours_listed_but_not_missing_liquidatio
     assert counts["saved"] == 23
     missing = (tmp_path / "missing.csv").read_text().splitlines()
     assert missing[1:] == [f"bybit,trades,BTCUSDT,{DAY},23"]               # liquidation hours with none aren't gaps
+    assert counts["missing"] == len(missing) - 1 == 1 and counts["hours_without_liquidations"] == 24
     assert (tmp_path / "bybit" / "trades" / "BTCUSDT" / f"{DAY}" / "00.parquet").exists()
     again = chd.download(chd.Client("k", s), tmp_path, DAY, DAY)
     assert again["saved"] == 0 and again["on_disk"] == 23                    # re-running skips what is there

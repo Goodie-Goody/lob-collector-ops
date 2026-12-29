@@ -131,7 +131,7 @@ def download(client, out: Path, start: date, end: date) -> dict:
     jobs = plan(client)
     (out / "symbols.json").parent.mkdir(parents=True, exist_ok=True)
     (out / "symbols.json").write_text(json.dumps([dict(zip(("venue", "exchange", "kind", "symbol"), j)) for j in jobs], indent=1))
-    counts = {"saved": 0, "on_disk": 0, "missing": 0}
+    counts = {"saved": 0, "on_disk": 0, "missing": 0, "hours_without_liquidations": 0}
     missing = []
     for venue, exchange, kind, sym in jobs:
         for d in days(start, end):
@@ -143,9 +143,11 @@ def download(client, out: Path, start: date, end: date) -> dict:
                 body = client.file(exchange, kind, sym, d, h)
                 if body is None:
                     # liquidations only have files for hours with a liquidation: not a gap
-                    if kind != "liquidations":
+                    if kind == "liquidations":
+                        counts["hours_without_liquidations"] += 1
+                    else:
                         missing.append((exchange, kind, sym, d.isoformat(), h))
-                    counts["missing"] += 1
+                        counts["missing"] += 1        # the rows of missing.csv
                     continue
                 path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(".part")
