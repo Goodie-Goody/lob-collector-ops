@@ -80,6 +80,10 @@ class Client:
             else:
                 if r.status_code == 404:
                     return None
+                if r.status_code in (401, 403):
+                    # a refused key won't start working: stop now, and never print the key
+                    raise SystemExit(f"CryptoHFTData refused the key (HTTP {r.status_code}). Check {ENV_KEY}: "
+                                     "it should be the whole key from your account page, with no spaces.")
                 if r.status_code == 200:
                     return r.content
                 print(f"  HTTP {r.status_code}, retry {attempt + 1}", file=sys.stderr)

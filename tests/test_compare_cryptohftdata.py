@@ -210,3 +210,23 @@ def test_the_key_comes_from_the_environment_only(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["cryptohftdata.py", "--out", str(tmp_path)])
     with pytest.raises(SystemExit, match="CRYPTOHFTDATA_API_KEY"):
         chd.main()
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_key_stops_at_once_without_retrying(status, monkeypatch):
+    """Retrying a refused key only waits: it stops on the first answer, and the message holds no key."""
+    sleeps = []
+    monkeypatch.setattr(chd.time, "sleep", sleeps.append)
+
+    class Refuses:
+        calls = 0
+
+        def get(self, url, params, timeout):
+            Refuses.calls += 1
+            r = type("R", (), {})()
+            r.status_code, r.content = status, b""
+            return r
+    with pytest.raises(SystemExit) as e:
+        chd.Client("secret-key-123", Refuses()).file("bybit", "trades", "BTCUSDT", DAY, 0)
+    assert Refuses.calls == 1 and sleeps == []
+    assert "refused the key" in str(e.value) and "secret-key-123" not in str(e.value)
