@@ -28,6 +28,40 @@ Both are safe to run again. **`oracle_setup.sh` restarts the feeds**, one group 
 
 **Add or remove series** in `collector/series.json`, then run `oracle_setup.sh`. Keep each exchange and asset in only one group. Bybit spot allows 10 topics per subscription and each coin takes 2, so put at most 5 coins in a group.
 
+## Second recorder
+
+A second server (`lob-backup`, at a different provider from lob-collector) records the same series, so gaps in the main recording can be filled from it. It records only: no Hugging Face token, no upload and no features job.
+
+```bash
+git clone https://github.com/Goodie-Goody/lob-collector-ops.git ~/ops
+bash ~/ops/oracle_setup.sh --second
+```
+
+`--second` is remembered in `~/collector/role`, so later runs (`cd ~/ops && git pull && bash oracle_setup.sh`) keep it. In that role the setup:
+
+- refuses to run while `~/collector/hf_token` exists, and installs no upload job;
+- checks for a reboot on **Wednesdays** at 05:07 UTC, so the two servers are never down on the same morning;
+- runs `prune_by_space.py` daily at 02:00 UTC: when the raw files pass the limit in `~/collector/prune_gb` (50 GB if there is no such file), it deletes the oldest whole days. Today and yesterday are always kept.
+
+`features/setup.sh` refuses to run on a second recorder. Notifications work the same way as on the main one, once `~/collector/ntfy_topic` is in place; their titles carry the server's name.
+
+Before setting up a new server, check from it that every exchange answers: some locations are blocked.
+
+```bash
+for u in https://api.binance.com/api/v3/ping https://fapi.binance.com/fapi/v1/ping https://api.bybit.com/v5/market/time https://www.okx.com/api/v5/public/time https://api.exchange.coinbase.com/time https://api.kraken.com/0/public/Time; do printf '%-45s %s\n' "$u" "$(curl -s -m 10 "$u" | head -c 80)"; done
+```
+
+### How big raw messages would be
+
+`tools/measure_raw.py` records one group with the raw messages kept, into a folder of its own, and reports each table's size and the raw table per day (Parquet as the recorder writes it). Run it on the second recorder, never on lob-collector:
+
+```bash
+nohup ~/collector/venv/bin/python ~/ops/tools/measure_raw.py bybit_b ~/raw-test --seconds 3600 > ~/raw-test.log 2>&1 &
+tail -f ~/raw-test.log
+```
+
+Delete `~/raw-test` afterwards.
+
 ## Check that all is well
 
 ```bash

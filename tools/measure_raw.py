@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""How much disk the raw exchange messages would take: record one group with keep_raw for a
+while, into a folder of its own, then report the size of each table and the raw table per day.
+
+Run it on the second recorder, never on lob-collector: it opens its own connections and
+writes nothing near the real recording.
+
+  measure_raw.py GROUP OUT_DIR [--seconds 3600]
+
+GROUP is a group in collector/series.json (say bybit_b); OUT_DIR must not exist yet.
+Delete OUT_DIR afterwards: the files are only for the measurement.
+"""
+import argparse
+import json
+import os
+import signal
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SERIES = HERE.parent / "collector" / "series.json"
+
+
+def sizes(out):
+    """{table: bytes} for the Parquet files under out/, by their top folder."""
+    found = {}
+    for p in out.rglob("*.parquet"):
+        table = p.relative_to(out).parts[0]
+        found[table] = found.get(table, 0) + p.stat().st_size
+    return found
+
+
+def report(found, seconds):
+    lines = []
+    for table, size in sorted(found.items(), key=lambda kv: -kv[1]):
+        lines.append(f"{table:<20} {size / 1e6:10.1f} MB   {size * 86400 / seconds / 1e9:7.2f} GB a day")
+    parsed = sum(s for t, s in found.items() if t != "raw")
+    if "raw" in found and parsed:
+        lines.append(f"raw is {found['raw'] / parsed:.1f} times the parsed tables")
+    return lines
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("group")
+    ap.add_argument("out_dir", type=Path)
+    ap.add_argument("--seconds", type=int, default=3600)
+    ap.add_argument("--series", type=Path, default=SERIES)
+    args = ap.parse_args()
+    groups = json.loads(args.series.read_text())["groups"]
+    if args.group not in groups:
+        sys.exit(f"no group {args.group!r} in {args.series}: one of {', '.join(groups)}")
+    if args.out_dir.exists():
+        sys.exit(f"{args.out_dir} already exists: give a new folder, so nothing is mixed up")
+    if args.seconds < 600:
+        sys.exit("--seconds: at least 600, or the sizes say little about a whole day")
+    args.out_dir.mkdir(parents=True)
+
+    from crypto_lob_stream import LOBStreamer
+
+    # stop the same way systemd does, so the last buffers are written before the sizes are read
+    stop = threading.Timer(args.seconds, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    stop.daemon = True                  # if the recorder stops early, don't wait out the hour
+    stop.start()
+    start = time.time()
+    LOBStreamer(
+        exchanges=groups[args.group],
+        output="local",
+        output_dir=str(args.out_dir),
+        flush_interval=120,
+        max_silence=20,
+        keep_raw=True,
+        log_dir=str(args.out_dir / "logs"),
+    ).run()
+    took = time.time() - start
+    print(f"{args.group}: recorded for {took / 60:.0f} minutes")
+    for line in report(sizes(args.out_dir), took):
+        print("  " + line)
+
+
+if __name__ == "__main__":
+    main()

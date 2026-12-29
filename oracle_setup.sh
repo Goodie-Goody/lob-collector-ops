@@ -2,12 +2,37 @@
 # Oracle lob-collector setup: crypto-lob-stream, one process per group
 # in collector/series.json, writing Parquet to local disk. Safe to re-run:
 # after editing series.json, run `git pull && bash oracle_setup.sh` again.
+#
+#   bash oracle_setup.sh            the main recorder (lob-collector): records and uploads
+#   bash oracle_setup.sh --second   a second recorder (lob-backup): records only, see below
+#
+# A second recorder keeps its own copy of the same series, to fill gaps in the main one.
+# It uploads nothing and holds no Hugging Face token, checks for a reboot on another day
+# than the main one, and deletes its oldest days when the disk fills (prune_by_space.py).
+# The role is remembered in ~/collector/role, so a later re-run keeps it.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
-HOME_DIR=/home/ubuntu
+HOME_DIR=${LOB_HOME:-/home/ubuntu}     # LOB_HOME only for the tests: they stop before anything is installed
 APP=$HOME_DIR/collector
 PKG_VERSION=0.14.1
+
+ROLE=main
+[ -f "$APP/role" ] && ROLE=$(cat "$APP/role")
+case "${1:-}" in
+  --second) ROLE=second ;;
+  "") ;;
+  *) echo "unknown option: $1 (only --second)"; exit 2 ;;
+esac
+case "$ROLE" in
+  main) REBOOT_DAY=Sun ;;
+  second) REBOOT_DAY=Wed ;;      # never the same morning as the main recorder
+  *) echo "$APP/role says '$ROLE': it must be main or second"; exit 2 ;;
+esac
+if [ "$ROLE" = second ] && [ -f "$APP/hf_token" ]; then
+  echo "a second recorder holds no Hugging Face token: remove $APP/hf_token first"; exit 1
+fi
+echo "== role: $ROLE"
 
 echo "== 1/6 System: UTC clock, packages, journal cap"
 sudo timedatectl set-timezone UTC
@@ -31,6 +56,7 @@ sudo sysctl -q --system
 
 echo "== 3/6 Python venv + crypto-lob-stream==$PKG_VERSION"
 mkdir -p "$APP"/{data,logs}
+echo "$ROLE" > "$APP/role"
 touch "$APP/jobs.lock"     # shared by the upload and features jobs, exclusive for a reboot
 # held shared until this script ends, so a reboot for updates can't land while packages,
 # files or units are changed
@@ -41,7 +67,7 @@ flock -s 8
 "$APP/venv/bin/pip" install -q "crypto-lob-stream[fast]==$PKG_VERSION" "huggingface_hub>=0.25"
 
 echo "== 4/6 Collector files from the repo"
-cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/series.json" "$APP/"
+cp "$REPO/collector/run_collector.py" "$REPO/collector/check_health.py" "$REPO/collector/upload_daily.py" "$REPO/collector/notify.py" "$REPO/collector/maintenance.py" "$REPO/collector/prune_by_space.py" "$REPO/collector/series.json" "$APP/"
 cp "$REPO/collector/maintenance.json" "$APP/maintenance.new" && mv "$APP/maintenance.new" "$APP/maintenance.json"     # in one go: the health check may be reading it
 mkdir -p "$HOME_DIR/tools"
 cp "$REPO/tools/gap_report.py" "$HOME_DIR/tools/"
@@ -101,6 +127,7 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 UNIT
 
+if [ "$ROLE" = main ]; then
 sudo tee /etc/systemd/system/lob-upload.service >/dev/null <<UNIT
 [Unit]
 Description=lob-collector daily Hugging Face upload
@@ -128,6 +155,36 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
+else
+# a second recorder never uploads: take away any upload job a main setup left behind
+sudo systemctl disable --now lob-upload.timer >/dev/null 2>&1 || true
+sudo rm -f /etc/systemd/system/lob-upload.service /etc/systemd/system/lob-upload.timer
+
+# ...and nothing else deletes its files, so the oldest days go when the disk fills
+sudo tee /etc/systemd/system/lob-prune.service >/dev/null <<UNIT
+[Unit]
+Description=Delete the oldest days of raw files when they pass the limit in ~/collector/prune_gb
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=$APP
+ExecStart=$APP/venv/bin/python $APP/prune_by_space.py
+Nice=10
+UNIT
+
+sudo tee /etc/systemd/system/lob-prune.timer >/dev/null <<UNIT
+[Unit]
+Description=Check the second recorder's disk use daily at 02:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+fi
 
 # Reboot when Ubuntu needs one (new kernel, say), early morning after the nightly jobs and
 # only when none is running: see collector/reboot_if_needed.sh.
@@ -149,10 +206,10 @@ UNIT
 
 sudo tee /etc/systemd/system/lob-reboot.timer >/dev/null <<UNIT
 [Unit]
-Description=Check on Sundays at 05:07 UTC whether a reboot for updates is due (at most one a week)
+Description=Check weekly ($REBOOT_DAY 05:07 UTC) whether a reboot for updates is due (at most one a week)
 
 [Timer]
-OnCalendar=Sun *-*-* 05:07:00 UTC
+OnCalendar=$REBOOT_DAY *-*-* 05:07:00 UTC
 Persistent=false
 
 [Install]
@@ -179,8 +236,11 @@ for g in $COLLECTOR_GROUPS; do
 done
 sudo systemctl enable -q --now lob-health.timer
 sudo systemctl enable -q --now lob-reboot.timer
-echo "   reboot for updates: when needed, Sundays 05:07 UTC, never during a nightly job"
-if [ -f "$APP/hf_token" ]; then
+echo "   reboot for updates: when needed, $REBOOT_DAY 05:07 UTC, never during a nightly job"
+if [ "$ROLE" = second ]; then
+  sudo systemctl enable -q --now lob-prune.timer
+  echo "   no upload (second recorder); oldest days deleted above $(cat "$APP/prune_gb" 2>/dev/null || echo 50) GB, daily 02:00 UTC"
+elif [ -f "$APP/hf_token" ]; then
   sudo systemctl enable -q --now lob-upload.timer
   echo "   daily upload: on (00:30 UTC)"
 else
