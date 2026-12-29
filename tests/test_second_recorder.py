@@ -18,8 +18,8 @@ SETUP = OPS / "oracle_setup.sh"
 TODAY = date(2026, 12, 29)
 
 
-def _day(data, day, mb, table="depth", name="000000"):
-    p = data / table / "binance" / "BTCUSDT" / f"{day}-{name}.parquet"
+def _day(data, day, mb, table="depth", name="000000", series=("binance", "BTCUSDT")):
+    p = data.joinpath(table, *series, f"{day}-{name}.parquet")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"x" * int(mb * 1e6))
     return p
@@ -49,20 +49,25 @@ def test_today_and_yesterday_are_kept_even_over_the_limit(tmp_path):
 def test_a_whole_day_goes_across_every_table_and_series(tmp_path):
     _day(tmp_path, "2026-12-20", 1, table="depth")
     _day(tmp_path, "2026-12-20", 1, table="trades", name="120000")
+    _day(tmp_path, "2026-12-20", 1, table="depth", series=("bybit", "ETHUSDT"))     # another exchange and asset
     _day(tmp_path, "2026-12-28", 1)
     gone, _ = pb.prune(tmp_path, int(1.5e6), TODAY)
-    assert gone == [(date(2026, 12, 20), 2, 2_000_000)]
-    assert not (tmp_path / "trades").exists()                           # emptied folders go too
+    assert gone == [(date(2026, 12, 20), 3, 3_000_000)]
+    assert not (tmp_path / "trades").exists() and not (tmp_path / "depth" / "bybit").exists()   # emptied folders go too
     assert (tmp_path / "depth" / "binance" / "BTCUSDT").is_dir()
 
 
 def test_files_that_are_not_the_recorders_are_left_alone(tmp_path):
+    """5 MB of notes and a 1 MB day under a 2 MB limit: the notes don't count, so nothing is over it."""
     keep = tmp_path / "depth" / "binance" / "BTCUSDT" / "notes.parquet"
     keep.parent.mkdir(parents=True)
     keep.write_bytes(b"x" * 5_000_000)
-    _day(tmp_path, "2026-12-20", 1)
+    day = _day(tmp_path, "2026-12-20", 1)
+    gone, total = pb.prune(tmp_path, 2_000_000, TODAY)
+    assert gone == [] and int(total) == 1_000_000                       # not counted
+    assert keep.exists() and day.exists()                               # not deleted, and nothing else either
     pb.prune(tmp_path, 1, TODAY)
-    assert keep.exists()                                                # not counted, not deleted
+    assert keep.exists() and not day.exists()                           # over the limit: only the recording goes
 
 
 def test_a_dry_run_deletes_nothing(tmp_path):
@@ -388,7 +393,9 @@ def test_a_run_stopped_before_its_time_fails(tmp_path, monkeypatch):
 
 def test_a_full_run_reports_with_the_live_recorders_settings(tmp_path, monkeypatch, capsys):
     mr = _measure(tmp_path, monkeypatch, GOOD, series_extra={"flush_interval": 30})
-    assert "GB a day" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "GB a day" in out
+    assert "(1 per asset in the run, 24 a day)" in out       # the checkpoint counts reached the report
     assert _FakeStreamer.delay == mr.MIN_SECONDS                 # the stop timer runs the default length
     live = (OPS / "collector" / "run_collector.py").read_text()
     kw = _FakeStreamer.last_kw                       # what the recorder was really given
