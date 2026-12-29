@@ -6,12 +6,15 @@ so it goes through the same export and feature build as CryptoHFTData's (docs/SE
 
 Writes {out}/{table}/{venue}/{symbol folder}/{YYYY-MM-DD}.parquet for each series and day, plus the
 day's coverage report and connection log, which compare/incidents.py reads. Re-running skips what is
-there. Needs no token: the dataset is public. A file the dataset doesn't have is listed, not fatal
-(liquidations, for one, has no file on a day without any).
+there, and a file cut off half-way is picked up where it stopped. The dataset is public, so no token is
+needed, but one is used if set (HF_TOKEN, or a saved `hf auth login`): Hugging Face allows signed-in
+users more requests. --workers files download at once (default 4). A file the dataset doesn't have is
+listed, not fatal (liquidations, for one, has no file on a day without any).
 """
 import argparse
 import json
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -47,25 +50,25 @@ def wanted(start=START, end=END, venues=VENUES, assets=ASSETS) -> list[str]:
     return paths
 
 
-def fetch(out: Path, paths: list[str], download=None) -> dict:
+def fetch(out: Path, paths: list[str], download=None, workers: int = 4) -> dict:
     """download(path in the repo) -> local file, or None if the dataset doesn't have it."""
     if download is None:
         download = _hub_download(out)
-    got, have, missing = 0, 0, []
-    for p in paths:
-        dest = out / p
-        if dest.exists():
-            have += 1
-            continue
+    todo = [p for p in paths if not (out / p).exists()]
+
+    def one(p):
         src = download(f"{PREFIX}/{p}")
         if src is None:
-            missing.append(p)
-            continue
+            return p, False
+        dest = out / p
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(src, dest)                               # whole files only: the download is finished
-        got += 1
+        return p, True
+    with ThreadPoolExecutor(max(1, workers)) as pool:
+        done = list(pool.map(one, todo))
+    missing = sorted(p for p, ok in done if not ok)
     (out / "missing.json").write_text(json.dumps(missing, indent=1))
-    return {"downloaded": got, "on_disk": have, "missing": len(missing)}
+    return {"downloaded": sum(ok for _, ok in done), "on_disk": len(paths) - len(todo), "missing": len(missing)}
 
 
 def _hub_download(out: Path):
@@ -76,7 +79,7 @@ def _hub_download(out: Path):
 
     def download(path):
         try:
-            return hf_hub_download(REPO, path, repo_type="dataset", local_dir=work, token=False)
+            return hf_hub_download(REPO, path, repo_type="dataset", local_dir=work)   # a token if one is set
         except EntryNotFoundError:
             return None
     return download
@@ -85,9 +88,10 @@ def _hub_download(out: Path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--workers", type=int, default=4, help="files downloaded at once")
     args = ap.parse_args()
     out = args.out.expanduser()
-    counts = fetch(out, wanted())
+    counts = fetch(out, wanted(), workers=args.workers)
     print(json.dumps(counts))
     print(f"missing files are listed in {out / 'missing.json'}")
 

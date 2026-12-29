@@ -231,3 +231,18 @@ def test_a_refused_key_stops_at_once_without_retrying(status, monkeypatch):
         chd.Client("secret-key-123", Refuses()).file("bybit", "trades", "BTCUSDT", DAY, 0)
     assert Refuses.calls == 1 and sleeps == []
     assert "refused the key" in str(e.value) and "secret-key-123" not in str(e.value)
+
+
+def test_a_rerun_skips_days_already_converted_and_redoes_unfinished_ones(tmp_path, monkeypatch):
+    src, out = tmp_path / "chd", tmp_path / "raw"
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT", _book_rows(3, 3, NS, final=1000))
+    v = {"binance_futures": "binance_futures"}
+    to_raw.convert(src, out, DAY, DAY, v)
+    depth = out / "snapshots" / "binance_futures" / "BTCUSDT" / f"{DAY}.parquet"
+    assert depth.exists() and not list(out.rglob("*.part"))
+    calls = []
+    monkeypatch.setattr(to_raw, "read_hours", lambda *a: calls.append(a) or pl.DataFrame())
+    assert to_raw.convert(src, out, DAY, DAY, v)[0]["skipped"] == "converted before" and not calls
+    (out / "_done" / "binance_futures" / "BTCUSDT" / f"{DAY}").unlink()      # as if stopped before the end
+    to_raw.convert(src, out, DAY, DAY, v)
+    assert calls                                                              # done again

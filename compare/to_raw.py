@@ -177,6 +177,11 @@ def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols
             d = start
             while d <= end:
                 notes = {"series": f"{venue}.{asset}", "day": d.isoformat()}
+                done = out / "_done" / venue / folder / d.isoformat()
+                if done.exists():                     # finished in an earlier run
+                    report.append({**notes, "skipped": "converted before"})
+                    d += timedelta(days=1)
+                    continue
                 dep, snp, n = book(venue, read_hours(src, exchange, "orderbook", sym, d), venue, asset)
                 notes.update(n)
                 tables = {"depth": dep, "snapshots": snp,
@@ -189,8 +194,12 @@ def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols
                     if df.height:
                         path = out / table / venue / folder / f"{d.isoformat()}.parquet"
                         path.parent.mkdir(parents=True, exist_ok=True)
-                        df.write_parquet(path, compression="zstd")
+                        tmp = path.with_suffix(".part")
+                        df.write_parquet(tmp, compression="zstd")
+                        tmp.replace(path)             # a half-written file never looks finished
                     notes[f"{table}_out"] = df.height
+                done.parent.mkdir(parents=True, exist_ok=True)
+                done.touch()                          # only once every table of the day is written
                 report.append(notes)
                 d += timedelta(days=1)
     return report

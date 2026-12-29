@@ -169,3 +169,50 @@ def test_incidents_lists_reconnects_starts_and_outages(tmp_path):
 def test_a_day_without_a_coverage_report_is_listed(tmp_path):
     out = incidents.outages(tmp_path, DAY, DAY)
     assert out[0]["series"] == "(no coverage report)"
+
+
+
+def test_downloads_run_several_at_once_and_all_finish(tmp_path):
+    import threading
+    import time
+    src = tmp_path / "hub"
+    live, peak = [0], [0]
+    lock = threading.Lock()
+
+    def download(path):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.05)
+        f = src / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(path)
+        with lock:
+            live[0] -= 1
+        return str(f)
+    paths = [f"depth/binance_futures/BTCUSDT/2026-12-{d}.parquet" for d in range(18, 27)]
+    got = fetch_ours.fetch(tmp_path / "ours", paths, download, workers=4)
+    assert got == {"downloaded": 9, "on_disk": 0, "missing": 0} and peak[0] == 4
+    assert all((tmp_path / "ours" / p).read_text() == "v2/" + p for p in paths)
+
+
+def test_the_hub_download_uses_a_token_when_one_is_set(tmp_path, monkeypatch):
+    import huggingface_hub
+    seen = {}
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *a, **kw: seen.update(kw) or "x")
+    fetch_ours._hub_download(tmp_path)("v2/coverage/2026-12-18.csv")
+    assert "token" not in seen or seen["token"] is None          # the library's default: HF_TOKEN or a saved login
+    assert seen["local_dir"] == tmp_path / ".download"
+
+
+def test_a_finished_export_is_not_run_again(tmp_path, monkeypatch):
+    import crypto_lob_stream.export as ex
+    import crypto_lob_stream.features as ft
+    runs, feats = [], []
+    monkeypatch.setattr(ex, "run_export", lambda *a, **kw: runs.append(a))
+    monkeypatch.setattr(ft, "build_features", lambda *a, **kw: feats.append(kw))
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, workers=3)
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, workers=3)
+    assert len(runs) == 1 and len(feats) == 2 and feats[0]["workers"] == 3   # features skip their own finished months
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD", "kraken.ETHUSD"], DAY, DAY)
+    assert len(runs) == 2                                         # another set of series: exported again

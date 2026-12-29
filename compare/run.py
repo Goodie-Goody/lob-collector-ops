@@ -121,11 +121,19 @@ def compare_series(series: str, a: Path, b: Path, tick: float | None, start=STAR
             "rules": results}
 
 
-def build(raw: Path, work: Path, series=SERIES, start=START, end=END):
+def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: int = 2):
+    """Export, then features. A finished export is skipped on a re-run (its marker is written last);
+    the feature build skips finished months itself. Features run `workers` series at a time, each in
+    its own process (numba inside), and each can take ~3 GB at its peak."""
     from crypto_lob_stream.export import run_export
     from crypto_lob_stream.features import build_features
-    run_export(str(raw), str(work), list(series), start, end)
-    build_features(str(work), str(work), list(series), start, end)
+    done = work / "_export_done.json"
+    want = {"series": sorted(series), "start": str(start), "end": str(end)}
+    if not done.exists() or json.loads(done.read_text()) != want:
+        run_export(str(raw), str(work), list(series), start, end)
+        work.mkdir(parents=True, exist_ok=True)
+        done.write_text(json.dumps(want))
+    build_features(str(work), str(work), list(series), start, end, workers=workers)
 
 
 def markdown(report: dict) -> str:
@@ -150,12 +158,13 @@ def main():
         ap.add_argument(a, required=True, type=Path)
     ap.add_argument("--ticks", type=Path, help="tick sizes as JSON, instead of asking the exchanges")
     ap.add_argument("--series", nargs="*", default=SERIES)
+    ap.add_argument("--workers", type=int, default=2, help="series built at once (each up to ~3 GB of memory)")
     args = ap.parse_args()
     ours, theirs, work, out = (p.expanduser() for p in (args.ours, args.theirs, args.work, args.out))
     ticks = json.loads(args.ticks.read_text()) if args.ticks else ticks_from_exchanges(args.series)
     for name, raw in (("ours", ours), ("theirs", theirs)):
         print(f"building {name}", flush=True)
-        build(raw, work / name, args.series)
+        build(raw, work / name, args.series, workers=args.workers)
     report = {"window": f"{START} 00:00 to {END + timedelta(days=1)} 00:00 UTC",
               "package": crypto_lob_stream.__version__,
               "run_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
