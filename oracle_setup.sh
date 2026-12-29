@@ -50,6 +50,24 @@ if [ "$ROLE" = second ]; then
       exit 1
     fi
   done
+  # A new server's exchange access, before anything is installed: some locations are blocked (Binance
+  # answers "restricted location"), and a recorder that can't reach every exchange is no second copy.
+  bad=""
+  for u in https://api.binance.com/api/v3/ping https://fapi.binance.com/fapi/v1/ping \
+           https://api.bybit.com/v5/market/time https://www.okx.com/api/v5/public/time \
+           https://api.exchange.coinbase.com/time https://api.kraken.com/0/public/Time; do
+    reply=$(curl -s -m 15 -w '\n%{http_code}' "$u" 2>/dev/null) || reply=$'\n000'
+    code=${reply##*$'\n'}
+    if [ "$code" != 200 ] || grep -qi "restricted" <<<"$reply"; then
+      bad="$bad\n   $u (HTTP $code)"
+    fi
+  done
+  if [ -n "$bad" ]; then
+    echo -e "these exchanges can't be reached from this server:$bad"
+    echo "A second recorder needs all of them: check the location, then run this again."
+    exit 1
+  fi
+  echo "== every exchange answers"
 fi
 echo "== role: $ROLE"
 

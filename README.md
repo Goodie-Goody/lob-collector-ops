@@ -45,7 +45,7 @@ bash ~/ops/oracle_setup.sh --second
 
 `features/setup.sh` refuses to run on a second recorder. Setting a server up as the main recorder again removes the clean-up first, since it deletes days without checking they are uploaded. Notifications work the same way as on the main one, once `~/collector/ntfy_topic` is in place; their titles carry the server's name.
 
-Before setting up a new server, check from it that every exchange answers: some locations are blocked.
+Before installing anything, the setup checks from the server that every exchange answers, and stops if one can't be reached or says the location is restricted: some locations are blocked. To check by hand:
 
 ```bash
 for u in https://api.binance.com/api/v3/ping https://fapi.binance.com/fapi/v1/ping https://api.bybit.com/v5/market/time https://www.okx.com/api/v5/public/time https://api.exchange.coinbase.com/time https://api.kraken.com/0/public/Time; do printf '%-45s %s\n' "$u" "$(curl -s -m 10 "$u" | head -c 80)"; done

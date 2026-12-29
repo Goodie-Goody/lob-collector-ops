@@ -110,7 +110,17 @@ exit 99
 """
 
 
-def _setup(home, *args, active="", enabled="", static="", past_checks=False):
+FAKE_CURL = """#!/bin/sh
+# answers like an exchange: FAKE_CURL_BLOCKED urls say "restricted location" (HTTP 451),
+# FAKE_CURL_DOWN urls never answer (curl writes 000), every other url says {} with HTTP 200
+for a in "$@"; do url=$a; done
+for u in $FAKE_CURL_BLOCKED; do [ "$u" = "$url" ] && { printf '{"msg":"Service unavailable from a restricted location"}\\n451'; exit 0; }; done
+for u in $FAKE_CURL_DOWN; do [ "$u" = "$url" ] && { printf '\\n000'; exit 28; }; done
+printf '{}\\n200'
+"""
+
+
+def _setup(home, *args, active="", enabled="", static="", past_checks=False, blocked="", down=""):
     text = SETUP.read_text()
     # never run a version that can't be pointed at a test folder: it would install for real
     assert "${LOB_HOME:-/home/ubuntu}" in text, "oracle_setup.sh can't be run in a test folder"
@@ -123,9 +133,12 @@ def _setup(home, *args, active="", enabled="", static="", past_checks=False):
         (fake / cmd).chmod(0o755)
     (fake / "systemctl").write_text(FAKE_SYSTEMCTL)
     (fake / "systemctl").chmod(0o755)
+    (fake / "curl").write_text(FAKE_CURL)              # never the real network
+    (fake / "curl").chmod(0o755)
     r = subprocess.run(["bash", str(SETUP), *args], capture_output=True, text=True, timeout=30,
                        env={**os.environ, "LOB_HOME": str(home), "PATH": f"{fake}:{os.environ['PATH']}",
-                            "FAKE_ACTIVE": active, "FAKE_ENABLED": enabled, "FAKE_STATIC": static},
+                            "FAKE_ACTIVE": active, "FAKE_ENABLED": enabled, "FAKE_STATIC": static,
+                            "FAKE_CURL_BLOCKED": blocked, "FAKE_CURL_DOWN": down},
                        stdin=subprocess.DEVNULL)
     went_past = "SETUP WENT PAST ITS CHECKS" in r.stdout + r.stderr
     assert went_past is past_checks, r.stdout + r.stderr
@@ -161,6 +174,25 @@ def test_a_static_service_that_is_not_running_does_not_stop_the_setup(tmp_path, 
     could never work."""
     (tmp_path / "collector").mkdir()
     _setup(tmp_path, "--second", static=unit, past_checks=True)
+
+
+BINANCE = "https://api.binance.com/api/v3/ping"
+KRAKEN = "https://api.kraken.com/0/public/Time"
+
+
+@pytest.mark.parametrize("blocked,down,named", [(BINANCE, "", BINANCE), ("", KRAKEN, KRAKEN)],
+                         ids=["a location Binance blocks", "an exchange that never answers"])
+def test_a_second_recorder_refuses_when_an_exchange_cant_be_reached(tmp_path, blocked, down, named):
+    """#47: every exchange is checked from the new server before anything is installed."""
+    (tmp_path / "collector").mkdir()
+    r = _setup(tmp_path, "--second", blocked=blocked, down=down)
+    assert r.returncode == 1 and "can't be reached from this server" in r.stdout and named in r.stdout, r.stdout
+
+
+def test_when_every_exchange_answers_the_setup_goes_on(tmp_path):
+    (tmp_path / "collector").mkdir()
+    r = _setup(tmp_path, "--second", past_checks=True)
+    assert "every exchange answers" in r.stdout, r.stdout
 
 
 def test_the_main_role_removes_a_clean_up_left_from_a_second_recorder():
