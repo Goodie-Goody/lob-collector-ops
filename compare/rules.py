@@ -135,7 +135,8 @@ def r3_trade_minutes(trades_a, trades_b, both) -> dict:
     mard = df.select(rel_diff(pl.col("size"), pl.col("size_b")).median()).item()
     v = {"minutes": df.height, "count_spearman": rho, "size_median_rel_diff": mard}
     ok = lambda r, m: rho is not None and rho >= r and mard <= m  # noqa: E731
-    return _result("R3", _level({"close": ok(0.999, 0.001), "sound": ok(0.99, 0.01)}), v)
+    return _result("R3", _level({"close": ok(0.999, 0.001), "sound": ok(0.99, 0.01)}), v,
+                   "" if rho is not None else "the count's correlation is undefined: a constant count")
 
 
 # ── R4: spread at each minute's end, in ticks ────────────────────────────────────────────────────────

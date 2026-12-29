@@ -1,0 +1,171 @@
+"""compare/run.py, fetch_ours.py and incidents.py on made-up files in the layouts they read: the rules
+are applied to the right files, our own recording is downloaded into the dataset's layout, and the
+incident list shows what the logs say."""
+import json
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+pl = pytest.importorskip("polars")
+pytest.importorskip("crypto_lob_stream.features")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compare"))
+import fetch_ours  # noqa: E402
+import incidents  # noqa: E402
+import run  # noqa: E402
+
+DAY = date(2026, 12, 18)
+T0 = datetime(2026, 12, 18, tzinfo=timezone.utc)
+MS0 = int(T0.timestamp() * 1000)
+
+
+def _work(root: Path, series: str, minutes=600, lose_trades=0, liq_shift_ms=0):
+    """One source's export and features for one series and day, as run.build leaves them."""
+    venue, vid, asset = run._names(series)
+    n = minutes
+    feats = pl.DataFrame({
+        "time": [T0 + timedelta(minutes=i + 1) for i in range(n)],
+        "qc_book_valid_frac": [1.0] * n,
+        "book_depth_2bps_min": [100.0 + (i * 37) % 91 for i in range(n)],
+        "book_spread_bps_last": [0.1] * n, "mid_last": [10_000.0] * n,
+        "oi_base": [5_000.0 + (i * 13) % 97 for i in range(n)], "qc_oi_age_s": [3.0] * n,
+    }).with_columns(pl.col("time").dt.cast_time_unit("ms"))
+    out = root / "features" / series / "2026-12.parquet"
+    out.parent.mkdir(parents=True)
+    feats.write_parquet(out)
+    times = [MS0 + m * 60_000 + j * 1000 for m in range(n) for j in range(1 + (m * 7) % 11)]   # 1-11 a minute
+    k = len(times)
+    trades = pl.DataFrame({"trade_time": times, "price": [100.0] * k,
+                           "quantity": [1.0] * k, "is_buyer_maker": [i % 2 == 0 for i in range(k)],
+                           "trade_id": list(range(1, k + 1))})
+    trades = trades.filter(pl.col("trade_id") > lose_trades)
+    for h, part in trades.with_columns((pl.col("trade_time") // 3_600_000 % 24).alias("_h")).group_by("_h"):
+        p = root / "raw" / vid / "trades" / asset / str(DAY) / f"{h[0]:02d}.parquet"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        part.drop("_h").write_parquet(p)
+    if venue in run.PERPS:
+        secs = 24 * 3600
+        funding = pl.DataFrame({"timestamp_ms": [MS0 + i * 1000 for i in range(secs)],
+                                "exchange_ts": [MS0 + i * 1000 for i in range(secs)],
+                                "mark_price": [100.0] * secs, "funding_rate": [1e-4] * secs})
+        liqs = pl.DataFrame({"timestamp_ms": [MS0 + i * 60_000 for i in range(20)],
+                             "exchange_ts": [MS0 + i * 60_000 + liq_shift_ms for i in range(20)],
+                             "position": ["long"] * 20, "price": [100.0] * 20, "quantity": [1.0] * 20})
+        for table, df in (("funding", funding), ("liquidations", liqs)):
+            p = root / "raw" / vid / table / asset / f"{DAY}.parquet"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            df.write_parquet(p)
+
+
+def test_two_copies_of_a_perpetual_agree_closely(tmp_path):
+    s = "binance_futures.BTCUSDT"
+    _work(tmp_path / "a", s)
+    _work(tmp_path / "b", s)
+    r = run.compare_series(s, tmp_path / "a", tmp_path / "b", 0.1, DAY, DAY)
+    assert r["verdict"] == "agrees closely" and r["minutes_known_both"] == 600
+    assert [x["level"] for x in r["rules"]] == ["close"] * 7
+
+
+def test_each_rule_reads_its_own_files(tmp_path):
+    """Lost trades show in R2 only, late liquidations in R7 only."""
+    s = "bybit_linear.ETHUSDT"
+    _work(tmp_path / "a", s)
+    _work(tmp_path / "b", s, lose_trades=100, liq_shift_ms=1500)
+    r = run.compare_series(s, tmp_path / "a", tmp_path / "b", 0.01, DAY, DAY)
+    lv = {x["rule"]: x["level"] for x in r["rules"]}
+    assert lv["R2"] == "fail" and lv["R7"] == "sound" and lv["R1"] == lv["R4"] == lv["R5"] == lv["R6"] == "close"
+    assert r["verdict"] == "partly" and "UUIDs" in r["rules"][1]["note"]
+
+
+def test_kraken_has_no_perpetual_rules(tmp_path):
+    s = "kraken.BTCUSD"
+    _work(tmp_path / "a", s)
+    _work(tmp_path / "b", s)
+    r = run.compare_series(s, tmp_path / "a", tmp_path / "b", 0.1, DAY, DAY)
+    assert [x["level"] for x in r["rules"]] == ["close"] * 4 + ["skipped"] * 3
+    assert r["verdict"] == "agrees closely"
+
+
+def test_the_results_hold_numbers_only(tmp_path):
+    s = "binance_futures.BTCUSDT"
+    _work(tmp_path / "a", s)
+    _work(tmp_path / "b", s)
+    rep = {"window": "w", "package": "x", "run_at": "t", "series": [run.compare_series(s, tmp_path / "a", tmp_path / "b", 0.1, DAY, DAY)]}
+    md = run.markdown(rep)
+    assert "agrees closely" in md and "R7" in md
+    for r in rep["series"][0]["rules"]:                  # every value a count, a share or a statistic
+        assert all(isinstance(v, (int, float)) or v is None for v in r["values"].values())
+
+
+def test_tick_sizes_come_from_each_exchanges_instrument_list():
+    answers = {
+        "https://fapi.binance.com/fapi/v1/exchangeInfo": {"symbols": [
+            {"symbol": "BTCUSDT", "filters": [{"filterType": "LOT_SIZE", "stepSize": "0.001"},
+                                              {"filterType": "PRICE_FILTER", "tickSize": "0.10"}]}]},
+        "https://api.bybit.com/v5/market/instruments-info?category=linear&symbol=SOLUSDT":
+            {"result": {"list": [{"priceFilter": {"tickSize": "0.010"}}]}},
+        "https://api.kraken.com/0/public/AssetPairs?pair=XBTUSD": {"result": {"XXBTZUSD": {"tick_size": "0.1"}}},
+    }
+    got = run.ticks_from_exchanges(["binance_futures.BTCUSDT", "bybit_linear.SOLUSDT", "kraken.BTCUSD"], answers.__getitem__)
+    assert got == {"binance_futures.BTCUSDT": 0.1, "bybit_linear.SOLUSDT": 0.01, "kraken.BTCUSD": 0.1}
+
+
+# ── fetch_ours ───────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_download_asks_for_every_series_table_and_day():
+    paths = fetch_ours.wanted()
+    assert len([p for p in paths if p.startswith("coverage/")]) == 9
+    assert "depth/kraken/BTC/USD/2026-12-18.parquet" in paths and "liquidations/kraken/BTC/USD/2026-12-18.parquet" not in paths
+    assert "liquidations/bybit_linear/SOLUSDT/2026-12-26.parquet" in paths
+    assert "depth/binance_futures/ETHUSDT/2026-12-27.parquet" not in paths            # the window ends on the 26th
+    assert len(paths) == 9 * (1 + 3 + 3 * 6 * 2 + 3 * 3)
+
+
+def test_the_download_lands_in_the_datasets_layout_and_skips_what_is_there(tmp_path):
+    src = tmp_path / "hub"
+    calls = []
+
+    def download(path):
+        calls.append(path)
+        if "liquidations" in path:
+            return None
+        f = src / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(path)
+        return str(f)
+    paths = ["depth/kraken/BTC/USD/2026-12-18.parquet", "liquidations/bybit_linear/BTCUSDT/2026-12-18.parquet"]
+    out = tmp_path / "ours"
+    assert fetch_ours.fetch(out, paths, download) == {"downloaded": 1, "on_disk": 0, "missing": 1}
+    assert (out / paths[0]).read_text() == "v2/" + paths[0] and calls[0] == "v2/" + paths[0]
+    assert json.loads((out / "missing.json").read_text()) == [paths[1]]
+    assert fetch_ours.fetch(out, paths[:1], download)["on_disk"] == 1 and len(calls) == 2
+
+
+# ── incidents ────────────────────────────────────────────────────────────────────────────────────────
+
+def test_incidents_lists_reconnects_starts_and_outages(tmp_path):
+    p = tmp_path / "connections" / "binance_futures" / "ALL" / f"{DAY}.parquet"
+    p.parent.mkdir(parents=True)
+    pl.DataFrame({"timestamp_ms": [MS0 + 1000, MS0 + 50_400_000, MS0 + 50_424_000],
+                  "exchange": ["binance_futures"] * 3, "asset": ["ALL"] * 3, "feed": ["main"] * 3,
+                  "event": ["connect", "disconnect", "connect"],
+                  "detail": ["wss://x", "24-hour reconnect", "wss://x"]}).write_parquet(p)
+    rows = incidents.connections(tmp_path, DAY, DAY)
+    assert [r["event"] for r in rows] == ["start (no disconnect before it)", "disconnect", "connect"]
+    assert rows[1]["time"] == "2026-12-18 14:00:00" and rows[1]["detail"] == "24-hour reconnect"
+    cov = tmp_path / "coverage" / f"{DAY}.csv"
+    cov.parent.mkdir()
+    cov.write_text("series,table,rows,first_utc,last_utc,available_pct,outages,outage_s,longest_outage_s\n"
+                   "depth/binance_futures/BTCUSDT,depth,9,00:00:00,23:59:59,99.909,3,79,50\n"
+                   "depth/binance_futures/ETHUSDT,depth,9,00:00:00,23:59:59,100,0,0,0\n"
+                   "depth/binance/BTCUSDT,depth,9,00:00:00,23:59:59,99.1,5,99,60\n")
+    out = incidents.outages(tmp_path, DAY, DAY)
+    assert out == [{"day": str(DAY), "series": "binance_futures/BTCUSDT", "outages": "3", "outage_s": "79",
+                    "longest_outage_s": "50", "available_pct": "99.909"}]              # no spot, no clean series
+    assert "| day | series |" in incidents.table(out)
+
+
+def test_a_day_without_a_coverage_report_is_listed(tmp_path):
+    out = incidents.outages(tmp_path, DAY, DAY)
+    assert out[0]["series"] == "(no coverage report)"

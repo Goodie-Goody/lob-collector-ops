@@ -131,6 +131,31 @@ From CryptoHFTData's dataset pages, read again for the download and conversion c
 * **Liquidation files exist only for hours with a liquidation**, so a missing liquidations hour is not a
   gap. Binance sends at most one liquidation per symbol per second, to them and to us alike.
 
+## Details fixed when the comparison code was written (29 Dec 2026, before anything was computed)
+
+CryptoHFTData's files for the window had been downloaded that evening, and only counted (which hours
+exist); none had been opened or compared, and our own days for the window had not been downloaded. The
+code is `compare/rules.py` (the rules), `compare/run.py` (the run) and `compare/incidents.py` (the
+incident list above).
+
+* **Funding is paid at 00:00, 08:00 and 16:00 UTC** on all six perpetuals compared. R5's settlements are
+  the payment times after the window opens, up to and including its end: the one at the opening needs a
+  rate from before the window, which neither source's files for the window have.
+* **A settlement is missed** by a source whose last rate before the payment time is more than 60 s old,
+  the same age R6 allows. A settlement both sources have counts as agreeing when the two rates are
+  within 1e-8; a missed one or a different one counts against R5's allowance.
+* **R5's rate check compares the rates published at the same exchange time** in both sources, over the
+  minutes known in both. Every one must be within 1e-8, at both levels.
+* **Tick sizes are read from each exchange's public instrument list** when the comparison runs, and
+  recorded with the results. They are today's tick sizes, not necessarily those of 18-26 Dec.
+* **The same price or size** means within one part in 10^9 of the larger, for R2 and R7, so a number
+  written with different digits isn't a difference. R7 matches one to one: each liquidation, in time
+  order, takes the nearest unmatched one in the other source with the same side, price and size.
+* **A rank correlation that can't be computed** (fewer than 3 minutes, or one source constant) fails its
+  rule; with fewer than 3 minutes known in both, R1, R3 and R6 are skipped instead, and the cards say so.
+* **The package version is the one the server uses**, `PKG_VERSION` in `features/setup.sh`, so the
+  feature code compared is the code that made the published features. It is recorded with the results.
+
 ## Verdict
 
 Each series gets one of four verdicts, from the rules that apply to it:
