@@ -128,6 +128,19 @@ Edit `dataset/CARD.md`, `DATA_DICTIONARY.md` or `features/CARD.md`, then publish
 The datasets are compared with independent recordings of the same markets. The rules for each comparison
 are written in [docs/](docs/) before its data is downloaded: [second recording](docs/SECOND_RECORDING.md).
 
+The comparison runs on a laptop, never on the server, and only its numbers are published: the other
+recordings' data is not ours to share. CryptoHFTData's part, with the key in the environment:
+
+```bash
+export CRYPTOHFTDATA_API_KEY=...            # fish: set -x CRYPTOHFTDATA_API_KEY ...
+python compare/cryptohftdata.py --out ~/second-recording/cryptohftdata
+python compare/to_raw.py --cryptohftdata ~/second-recording/cryptohftdata --out ~/second-recording/theirs-raw
+```
+
+The first downloads 18 to 26 Dec 2026 for Binance and Bybit perpetuals and Kraken (BTC, ETH, SOL), after
+checking that every symbol exists, and lists any missing hour in `missing.csv`. The second turns the files
+into our raw tables, so both recordings go through the same export and feature build.
+
 ## Notifications
 
 Alerts are **phone notifications through [ntfy](https://ntfy.sh)**, not emails.

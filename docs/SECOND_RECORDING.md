@@ -28,6 +28,18 @@ stretch with no data of ours, 31 Oct to 6 Dec, and can't be moved.)
 **Before computing anything:** list every known incident in our recording in the window (restarts,
 deploys, outages) from `coverage` and `connections`, and add the list here.
 
+**The incidents, listed 29 Dec 2026, before anything was compared** (every one, with its time and
+reason, in [SECOND_RECORDING_INCIDENTS.md](SECOND_RECORDING_INCIDENTS.md)):
+
+* **The recorder started seven times**, each group coming back within about two minutes: 18 Dec 11:21,
+  20 Dec 17:21 and 22:53, 23 Dec 23:32, 24 Dec 06:34, 25 Dec 06:56 and 15:10 (UTC).
+* **Reconnects after a dropped connection**, nearly all "no close frame": Bybit 25, Kraken 15, Binance
+  futures 7 (one of them its funding and liquidation feed).
+* **Outages** (no book message on the exchange's clock): at most 109 s at a time (Binance futures,
+  23 Dec), each series available at least 99.82% of every day. 26 Dec has none.
+* **No connection log or snapshot** on days with no reconnect (Binance futures on 22 and 26 Dec,
+  every venue on 26 Dec): nothing happened to log. Each book carries on from the day before.
+
 ## How
 
 Both recordings go through the same book rebuild and per-minute features (crypto-lob-stream's own),
@@ -105,6 +117,90 @@ results could otherwise depend on.
 * **Timestamps are read in each source's unit**: milliseconds for ours, nanoseconds for CryptoHFTData's
   receive time, microseconds for Tardis.dev; where a unit is not stated, it is read from the first file
   downloaded and recorded with the results.
+
+## Details fixed when the download code was written (29 Dec 2026, before any data was downloaded)
+
+From CryptoHFTData's dataset pages, read again for the download and conversion code (`compare/`).
+
+* **Binance futures' open interest is polled, not 5-minute history.** CryptoHFTData polls it about every
+  5 seconds for the 40 busiest symbols (BTC, ETH and SOL among them) and stores the exchange's time of
+  each value in `timestamp`, as our recorder does. R6 is unchanged: both sources' values go in at the
+  exchange's time, and the minutes where both have one no older than 60 s are compared.
+* **Their files are turned into our raw tables first**, filled the way our recorder fills them for each
+  venue (`compare/to_raw.py`), and then both recordings go through the same export and feature build.
+  The export's own steps (Binance futures' update ids, Kraken's levels pushed out of the 100 recorded,
+  trades sent twice) are then applied to both alike.
+* **Kraken's snapshots are cut to the best 100 levels a side** before that, because the export takes the
+  depth from the snapshot's size. Their book's updates are kept whole and cut by the export. One
+  difference stays: when a level leaves the best 100, Kraken's 100-level feed (ours) names the level
+  that moves up into them, and a book cut from 1,000 levels only has it if an update has touched it
+  since the snapshot. This can only show deep in the book, away from the 2-bp depth and the spread.
+* **Bybit "snapshots" of fewer than 20 levels are dropped from their files and counted**: some of their
+  Bybit files carry a top-of-book feed next to the full book (found in the spot study, maic
+  `drop_top_of_book_snapshots`). Our recorder doesn't subscribe to it.
+* **Symbols are asked for, not assumed**: the download asks CryptoHFTData which symbols each exchange has
+  for each kind of file, and stops before downloading anything if one is missing.
+* **Liquidation files exist only for hours with a liquidation**, so a missing liquidations hour is not a
+  gap. Binance sends at most one liquidation per symbol per second, to them and to us alike.
+
+## Details fixed when the comparison code was written (29 Dec 2026, before anything was computed)
+
+CryptoHFTData's files for the window had been downloaded that evening, and only counted (which hours
+exist); none had been opened or compared, and our own days for the window had not been downloaded. The
+code is `compare/rules.py` (the rules), `compare/run.py` (the run) and `compare/incidents.py` (the
+incident list above).
+
+* **Funding is paid at 00:00, 08:00 and 16:00 UTC** on all six perpetuals compared. R5's settlements are
+  the payment times after the window opens, up to and including its end: the one at the opening needs a
+  rate from before the window, which neither source's files for the window have.
+* **A settlement is missed** by a source whose last rate before the payment time is more than 60 s old,
+  the same age R6 allows. A settlement both sources have counts as agreeing when the two rates are
+  within 1e-8; a missed one or a different one counts against R5's allowance.
+* **R5's rate check compares the rates published at the same exchange time** in both sources, over the
+  minutes known in both. Every one must be within 1e-8, at both levels.
+* **Tick sizes are read from each exchange's public instrument list** when the comparison runs, and
+  recorded with the results. They are today's tick sizes, not necessarily those of 18-26 Dec.
+* **The same price or size** means within one part in 10^9 of the larger, for R2 and R7, so a number
+  written with different digits isn't a difference. R7 matches one to one: each liquidation, in time
+  order, takes the nearest unmatched one in the other source with the same side, price and size.
+  (Changed on 30 Dec, before anything was computed: see below.)
+* **A rank correlation that can't be computed** (fewer than 3 minutes, or one source constant) fails its
+  rule; with fewer than 3 minutes known in both, R1, R3 and R6 are skipped instead, and the cards say so.
+* **The package version is the one the server uses**, `PKG_VERSION` in `features/setup.sh`, so the
+  feature code compared is the code that made the published features. It is recorded with the results.
+
+## Details changed on review (30 Dec 2026, before anything was computed)
+
+The builds of both sources were still running and no rule had been computed for any series.
+
+* **R7 counts the largest number of one-to-one matches there are**, with the same conditions as before
+  (same side, price and size within one part in 10^9, exchange times within the allowance). Taking the
+  nearest unmatched one in time order could count fewer matches with one source first than with the
+  other: with A at 0 and 2 s and B at 1.8 and 3.8 s, A first matches both, B first only one. The largest
+  matching is the same either way, and never fewer than the old count.
+* **A recording that changes after it was built is built again.** The build's finished mark holds each
+  raw file's name, size and a hash of its whole contents, and the package version;
+  if they differ, the work folder is cleared and both builds run again. Converting CryptoHFTData's
+  files works the same way per day. A mark from before this was kept is rebuilt, unless the run is
+  told with `--adopt-old-markers VERSION` that the files haven't changed since and which package
+  version made the build; that version must be the one installed. A work folder may not be,
+  hold or sit inside either recording, since it is cleared before a rebuild.
+* **A series with no book in a build stops the run** before the build is marked finished, and a series
+  missing from a day's coverage report is listed among the incidents.
+
+## Changes after the first results (30 Dec 2026)
+
+The first run (results 30 Dec 09:28 UTC) showed two faults in the comparison code. No rule or threshold
+changes; both make the code do what the rules above already say.
+
+* **Our book was read from the window's first minute, with nothing before it.** A book is rebuilt only
+  from a snapshot, and our first one on 18 Dec came at 08:39 (Binance futures), 01:34 (Bybit), 01:46
+  (Kraken): until then our minutes counted as unknown, 4.04% of the window on Binance futures, though
+  our recording has only about five minutes of outage that week (the daily coverage reports). The day
+  before the window is now downloaded and built too, wherever a recording has it; the rules still read
+  only the window's minutes.
+* **R2 ran for Bybit though the exchange's id isn't kept.** CryptoHFTData stores trade ids as INT64 of
+  its own, not Bybit's UUIDs, so R2 is skipped for Bybit, as the rule on trade ids says.
 
 ## Verdict
 
