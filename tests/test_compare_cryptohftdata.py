@@ -48,8 +48,8 @@ def test_binance_futures_ids_are_kept_as_our_recorder_keeps_them(tmp_path):
           _concat(_book_rows(3, 3, NS, final=1000),
                   _book_rows(1, 1, NS + 1_000_000, "update", final=1010, prev=1000, first=1005)))
     to_raw.convert(src, out, DAY, DAY, {"binance_futures": "binance_futures"})
-    depth = pl.read_parquet(out / "depth" / "binance_futures" / "BTCUSDT" / f"{DAY}.parquet")
-    snaps = pl.read_parquet(out / "snapshots" / "binance_futures" / "BTCUSDT" / f"{DAY}.parquet")
+    depth = _read_hours(out / "depth" / "binance_futures" / "BTCUSDT")
+    snaps = _read_hours(out / "snapshots" / "binance_futures" / "BTCUSDT")
     assert set(depth["first_update_id"]) == {1000} and set(depth["last_update_id"]) == {1010}   # pu, u
     assert set(snaps["last_update_id"]) == {1000} and snaps.height == 6
     assert depth["timestamp_ms"][0] == MS + 1 and depth["price"].dtype == pl.Float64             # ns -> ms, text -> float
@@ -60,13 +60,13 @@ def test_kraken_snapshots_are_cut_to_the_best_100_levels_a_side(tmp_path):
     _hour(src, "kraken_spot", "orderbook", "BTCUSD",
           _concat(_book_rows(1000, 1000, NS), _book_rows(1, 0, NS + 5_000_000, "update")))
     rep = to_raw.convert(src, out, DAY, DAY, {"kraken": "kraken_spot"})
-    snaps = pl.read_parquet(out / "snapshots" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet")
+    snaps = _read_hours(out / "snapshots" / "kraken" / "BTC" / "USD")
     bids, asks = snaps.filter(pl.col("side") == "bid"), snaps.filter(pl.col("side") == "ask")
     assert bids.height == 100 and asks.height == 100
     assert bids["price"].min() == pytest.approx(100 - 99 * 0.1)          # the best 100 bids: the highest
     assert asks["price"].max() == pytest.approx(100.1 + 99 * 0.1)        # the best 100 asks: the lowest
     assert rep[0]["snapshot_levels_cut"] == 1800
-    depth = pl.read_parquet(out / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet")
+    depth = _read_hours(out / "depth" / "kraken" / "BTC" / "USD")
     assert depth.height == 1                                             # updates are left to the export
 
 
@@ -75,7 +75,7 @@ def test_bybit_top_of_book_snapshots_are_dropped_and_counted(tmp_path):
     _hour(src, "bybit", "orderbook", "BTCUSDT",
           _concat(_book_rows(50, 50, NS, final=7), _book_rows(1, 2, NS + 9_000_000, final=8)))
     rep = to_raw.convert(src, out, DAY, DAY, {"bybit_linear": "bybit"})
-    snaps = pl.read_parquet(out / "snapshots" / "bybit_linear" / "BTCUSDT" / f"{DAY}.parquet")
+    snaps = _read_hours(out / "snapshots" / "bybit_linear" / "BTCUSDT")
     assert snaps.height == 100 and set(snaps["last_update_id"]) == {7}
     assert rep[0]["small_snapshots_dropped"] == 1
 
@@ -238,7 +238,7 @@ def test_a_rerun_skips_days_already_converted_and_redoes_unfinished_ones(tmp_pat
     _hour(src, "binance_futures", "orderbook", "BTCUSDT", _book_rows(3, 3, NS, final=1000))
     v = {"binance_futures": "binance_futures"}
     to_raw.convert(src, out, DAY, DAY, v)
-    depth = out / "snapshots" / "binance_futures" / "BTCUSDT" / f"{DAY}.parquet"
+    depth = to_raw.hour_file(out, "snapshots", "binance_futures", "BTCUSDT", DAY, 0)
     assert depth.exists() and not list(out.rglob("*.part"))
     calls = []
     monkeypatch.setattr(to_raw, "read_hours", lambda *a: calls.append(a) or pl.DataFrame())
@@ -246,3 +246,37 @@ def test_a_rerun_skips_days_already_converted_and_redoes_unfinished_ones(tmp_pat
     (out / "_done" / "binance_futures" / "BTCUSDT" / f"{DAY}").unlink()      # as if stopped before the end
     to_raw.convert(src, out, DAY, DAY, v)
     assert calls                                                              # done again
+
+
+
+def _read_hours(folder):
+    """The converter writes one flush file per hour: all of them, in time order."""
+    return pl.concat([pl.read_parquet(f) for f in sorted(folder.glob("*.parquet"))], how="diagonal_relaxed")
+
+
+def test_each_hour_is_written_as_a_flush_file_the_export_finds(tmp_path):
+    """Two hours of book: two files, named for the end of each hour, and the package's export reads
+    every row back from them."""
+    from datetime import datetime, timezone
+    from crypto_lob_stream.export import _files_for, _index
+    src, out = tmp_path / "chd", tmp_path / "raw"
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT", _book_rows(3, 3, NS, "update", final=1000, prev=999))
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT",
+          _book_rows(3, 3, NS + 3_600 * 10**9, "update", final=2000, prev=1999), hour=1)
+    to_raw.convert(src, out, DAY, DAY, {"binance_futures": "binance_futures"})
+    folder = out / "depth" / "binance_futures" / "BTCUSDT"
+    assert sorted(f.name for f in folder.glob("*.parquet")) == [f"{DAY}-010000.parquet", f"{DAY}-020000.parquet"]
+    idx = _index(folder)
+    for h in (0, 1):
+        assert folder / f"{DAY}-0{h + 1}0000.parquet" in _files_for(idx, datetime(2026, 12, 18, h, tzinfo=timezone.utc), 1)
+    assert _read_hours(folder).height == 12                    # every row of both hours
+
+
+def test_the_converter_never_reads_more_than_an_hour_at_once(tmp_path, monkeypatch):
+    """A day of a busy book doesn't fit in a laptop's memory: every read asks for one hour."""
+    src, out = tmp_path / "chd", tmp_path / "raw"
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT", _book_rows(3, 3, NS, "update", final=1000, prev=999))
+    real, asked = to_raw.read_hours, []
+    monkeypatch.setattr(to_raw, "read_hours", lambda *a: asked.append(a[5] if len(a) > 5 else None) or real(*a))
+    to_raw.convert(src, out, DAY, DAY, {"binance_futures": "binance_futures"})
+    assert asked and None not in asked and sorted(set(asked)) == list(range(24))

@@ -30,7 +30,7 @@ Prints what it read and what it dropped, per series and day.
 """
 import argparse
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import polars as pl
@@ -60,10 +60,19 @@ def trade_id_like_ours(raw) -> int:
     return BybitExchange._trade_id(raw)
 
 
-def read_hours(root: Path, exchange: str, kind: str, symbol: str, day: date) -> pl.DataFrame:
+def read_hours(root: Path, exchange: str, kind: str, symbol: str, day: date, hour: int | None = None) -> pl.DataFrame:
+    """Their files for one day (or, with `hour`, one hour of it)."""
     folder = root / exchange / kind / symbol / day.isoformat()
-    files = sorted(folder.glob("[0-2][0-9].parquet")) if folder.is_dir() else []
+    pattern = f"{hour:02d}.parquet" if hour is not None else "[0-2][0-9].parquet"
+    files = sorted(folder.glob(pattern)) if folder.is_dir() else []
     return pl.concat([pl.read_parquet(f) for f in files], how="diagonal_relaxed") if files else pl.DataFrame()
+
+
+def hour_file(out: Path, table: str, venue: str, folder: str, day: date, hour: int) -> Path:
+    """Where one hour goes: a flush file in the recorder's layout, named, as the recorder names
+    them, for when it was saved: the end of the hour."""
+    end = datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc) + timedelta(hours=1)
+    return out / table / venue / folder / f"{end:%Y-%m-%d-%H%M%S}.parquet"
 
 
 def book(venue: str, df: pl.DataFrame, exchange_name: str, asset: str) -> tuple[pl.DataFrame, pl.DataFrame, dict]:
@@ -166,7 +175,11 @@ def liquidations(venue: str, df: pl.DataFrame, exchange_name: str, asset: str) -
 
 
 def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols=None) -> list[dict]:
-    """Every series and day in the window. ``symbols``: {(venue, plain symbol): our asset name}."""
+    """Every series and day in the window, an hour at a time: a day of a busy book is about a
+    hundred million rows, more than a laptop's memory, and every step here works on rows or on one
+    snapshot message, which never spans two of their hourly files. Each hour is written as a flush
+    file in the recorder's layout, which the export reads. ``symbols``: {(venue, plain symbol): our
+    asset name}. A day is marked done only once all its hours are written."""
     from crypto_lob_stream.venues import native_symbol
     report = []
     for venue, exchange in venues.items():
@@ -182,24 +195,31 @@ def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols
                     report.append({**notes, "skipped": "converted before"})
                     d += timedelta(days=1)
                     continue
-                dep, snp, n = book(venue, read_hours(src, exchange, "orderbook", sym, d), venue, asset)
-                notes.update(n)
-                tables = {"depth": dep, "snapshots": snp,
-                          "trades": trades(venue, read_hours(src, exchange, "trades", sym, d), venue, asset)}
-                if venue != "kraken":
-                    tables["funding"] = funding(read_hours(src, exchange, "mark_price", sym, d), venue, asset)
-                    tables["open_interest"] = open_interest(read_hours(src, exchange, "open_interest", sym, d), venue, asset)
-                    tables["liquidations"] = liquidations(venue, read_hours(src, exchange, "liquidations", sym, d), venue, asset)
-                for table, df in tables.items():
-                    if df.height:
-                        path = out / table / venue / folder / f"{d.isoformat()}.parquet"
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        tmp = path.with_suffix(".part")
-                        df.write_parquet(tmp, compression="zstd")
-                        tmp.replace(path)             # a half-written file never looks finished
-                    notes[f"{table}_out"] = df.height
+                for h in range(24):
+                    dep, snp, n = book(venue, read_hours(src, exchange, "orderbook", sym, d, h), venue, asset)
+                    for k, v in n.items():
+                        notes[k] = notes.get(k, 0) + v
+                    tables = {"depth": dep, "snapshots": snp,
+                              "trades": trades(venue, read_hours(src, exchange, "trades", sym, d, h), venue, asset)}
+                    if venue != "kraken":
+                        tables["funding"] = funding(read_hours(src, exchange, "mark_price", sym, d, h), venue, asset)
+                        tables["open_interest"] = open_interest(read_hours(src, exchange, "open_interest", sym, d, h),
+                                                                venue, asset)
+                        tables["liquidations"] = liquidations(venue, read_hours(src, exchange, "liquidations", sym, d, h),
+                                                              venue, asset)
+                    for table, df in tables.items():
+                        path = hour_file(out, table, venue, folder, d, h)
+                        if df.height:
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            tmp = path.with_suffix(".part")
+                            df.write_parquet(tmp, compression="zstd")
+                            tmp.replace(path)         # a half-written file never looks finished
+                        else:
+                            path.unlink(missing_ok=True)
+                        notes[f"{table}_out"] = notes.get(f"{table}_out", 0) + df.height
+                    del dep, snp, tables
                 done.parent.mkdir(parents=True, exist_ok=True)
-                done.touch()                          # only once every table of the day is written
+                done.touch()                          # only once every hour of the day is written
                 report.append(notes)
                 d += timedelta(days=1)
     return report
