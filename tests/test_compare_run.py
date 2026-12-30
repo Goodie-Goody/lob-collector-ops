@@ -462,3 +462,17 @@ def test_the_fetch_takes_the_warm_up_day_too(tmp_path, monkeypatch):
     paths = set(asked)
     assert f"depth/binance_futures/BTCUSDT/{START - WARMUP}.parquet" in paths
     assert f"snapshots/bybit_linear/BTCUSDT/{START - WARMUP}.parquet" in paths
+
+
+@pytest.mark.parametrize("name", ["2026-12-10.parquet", "2026-12-28-010000.parquet"])
+def test_a_file_outside_the_window_the_exporter_may_read_still_counts(tmp_path, monkeypatch, name):
+    """A snapshot from before the window, or the first flush after it, can be read by the exporter:
+    changing one rebuilds."""
+    runs = _fake_build(monkeypatch)
+    _raw_file(tmp_path / "raw")
+    other = tmp_path / "raw" / "depth" / "kraken" / "BTC" / "USD" / name
+    other.write_bytes(b"a")
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    other.write_bytes(b"b")
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1, 1]

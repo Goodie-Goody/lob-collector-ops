@@ -132,10 +132,11 @@ def compare_series(series: str, a: Path, b: Path, tick: float | None, start=STAR
 
 
 def fingerprint(raw: Path, series=SERIES, start=START, end=END) -> str:
-    """What an export was made from: the package version and every raw file of the series dated from
-    the warm-up day to the day after the window (an hour's file is named by its end), by name, size
-    and a hash of its whole contents (to_raw.file_id). A changed or added file changes it. Files are
-    hashed four at a time; for the full window this reads every byte once (minutes, not hours)."""
+    """What an export was made from: the package version and every raw file of the series, whatever
+    its date (the exporter can also read a snapshot from before the window, or the first flush file
+    after it), by name, size and a hash of its whole contents (to_raw.file_id). A changed or added
+    file changes it. The recordings here hold only what was fetched or converted for the comparison,
+    so this reads each of their bytes once, four files at a time (minutes, not hours)."""
     import hashlib
     from concurrent.futures import ThreadPoolExecutor
 
@@ -143,11 +144,10 @@ def fingerprint(raw: Path, series=SERIES, start=START, end=END) -> str:
     from crypto_lob_stream.venues import native_symbol
     h = hashlib.sha256(crypto_lob_stream.__version__.encode())
     folders = {native_symbol(s.split(".")[0], s.split(".")[1]) for s in series}
-    dates = {str(d) for d in days(start - WARMUP, end + timedelta(days=1))}
     files = []
     for p in sorted(raw.rglob("*.parquet")):
         rel = p.relative_to(raw).as_posix()
-        if any(f"/{f}/" in f"/{rel}" for f in folders) and p.name[:10] in dates:
+        if any(f"/{f}/" in f"/{rel}" for f in folders):
             files.append((rel, p))
     with ThreadPoolExecutor(4) as pool:
         for (rel, _), fid in zip(files, pool.map(lambda x: file_id(x[1]), files), strict=True):
