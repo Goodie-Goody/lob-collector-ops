@@ -21,6 +21,8 @@ from pathlib import Path
 REPO = "Goooddy/crypto-lob-stream"
 PREFIX = "v2"
 START, END = date(2026, 12, 18), date(2026, 12, 26)          # 18 Dec 00:00 to 27 Dec 00:00
+WARMUP = timedelta(days=1)   # the day before is read too: a book is rebuilt only from a snapshot, and
+                             # without it ours was unknown until the first one (08:39 on 18 Dec, Binance)
 ASSETS = ("BTC", "ETH", "SOL")
 BOOK = ("depth", "snapshots", "trades")
 PERP = ("funding", "open_interest", "liquidations")
@@ -91,7 +93,7 @@ def main():
     ap.add_argument("--workers", type=int, default=4, help="files downloaded at once")
     args = ap.parse_args()
     out = args.out.expanduser()
-    counts = fetch(out, wanted(), workers=args.workers)
+    counts = fetch(out, wanted(START - WARMUP), workers=args.workers)
     print(json.dumps(counts))
     print(f"missing files are listed in {out / 'missing.json'}")
 

@@ -70,13 +70,25 @@ def test_two_copies_of_a_perpetual_agree_closely(tmp_path):
 
 def test_each_rule_reads_its_own_files(tmp_path):
     """Lost trades show in R2 only, late liquidations in R7 only."""
-    s = "bybit_linear.ETHUSDT"
+    s = "binance_futures.ETHUSDT"
     _work(tmp_path / "a", s)
     _work(tmp_path / "b", s, lose_trades=100, liq_shift_ms=1500)
     r = run.compare_series(s, tmp_path / "a", tmp_path / "b", 0.01, DAY, DAY)
     lv = {x["rule"]: x["level"] for x in r["rules"]}
     assert lv["R2"] == "fail" and lv["R7"] == "sound" and lv["R1"] == lv["R4"] == lv["R5"] == lv["R6"] == "close"
-    assert r["verdict"] == "partly" and "UUIDs" in r["rules"][1]["note"]
+    assert r["verdict"] == "partly"
+
+
+def test_r2_is_skipped_for_bybit_whose_own_trade_ids_cryptohftdata_doesnt_keep(tmp_path):
+    """The rule on trade ids: matched only where both keep the exchange's own id. Lost trades still
+    show in R3's counts."""
+    s = "bybit_linear.ETHUSDT"
+    _work(tmp_path / "a", s)
+    _work(tmp_path / "b", s, lose_trades=100)
+    r = run.compare_series(s, tmp_path / "a", tmp_path / "b", 0.01, DAY, DAY)
+    r2 = r["rules"][1]
+    assert r2["rule"] == "R2" and r2["level"] == "skipped" and "INT64" in r2["note"]
+    assert r2["values"]["trades_a"] > r2["values"]["trades_b"]
 
 
 def test_kraken_has_no_perpetual_rules(tmp_path):
@@ -387,3 +399,41 @@ def test_an_old_file_of_another_series_doesnt_make_an_empty_export_look_done(tmp
     with pytest.raises(SystemExit, match="found no book"):
         run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
     assert not (tmp_path / "work" / "_export_done.json").exists()
+
+
+def test_a_recording_with_the_day_before_is_built_from_it(tmp_path):
+    """A book is rebuilt only from a snapshot: building from the day before means the window's first
+    minute is already known. A recording without that day starts at the window, as before."""
+    with_day = tmp_path / "ours" / "depth" / "binance_futures" / "BTCUSDT"
+    with_day.mkdir(parents=True)
+    (with_day / f"{run.START - run.WARMUP}.parquet").write_bytes(b"x")
+    without = tmp_path / "theirs" / "depth" / "binance_futures" / "BTCUSDT"
+    without.mkdir(parents=True)
+    (without / f"{run.START}-010000.parquet").write_bytes(b"x")
+    assert run.build_start(tmp_path / "ours") == run.START - run.WARMUP
+    assert run.build_start(tmp_path / "theirs") == run.START
+
+
+def test_main_builds_each_recording_from_its_own_start(tmp_path, monkeypatch):
+    starts = {}
+    monkeypatch.setattr(run, "build", lambda raw, work, series, start, **kw: starts.__setitem__(work.name, start))
+    monkeypatch.setattr(run, "compare_series", lambda *a, **k: {"series": a[0], "verdict": "x", "minutes_known_both": 0,
+                        "minutes_known_ours_only_share": 0, "minutes_known_theirs_only_share": 0, "rules": []})
+    monkeypatch.setattr(run, "markdown", lambda r: "")
+    for name, day in (("ours", f"{run.START - run.WARMUP}"), ("theirs", f"{run.START}-010000")):
+        d = tmp_path / name / "depth" / "kraken" / "BTC" / "USD"
+        d.mkdir(parents=True)
+        (d / f"{day}.parquet").write_bytes(b"x")
+    (tmp_path / "t.json").write_text("{}")
+    monkeypatch.setattr(sys, "argv", ["run", "--ours", str(tmp_path / "ours"), "--theirs", str(tmp_path / "theirs"),
+                                      "--work", str(tmp_path / "w"), "--out", str(tmp_path / "out"),
+                                      "--ticks", str(tmp_path / "t.json"), "--series", "kraken.BTCUSD"])
+    run.main()
+    assert starts == {"ours": run.START - run.WARMUP, "theirs": run.START}
+
+
+def test_the_fetch_takes_the_warm_up_day_too():
+    from fetch_ours import START, WARMUP, wanted
+    paths = wanted(START - WARMUP)
+    assert f"depth/binance_futures/BTCUSDT/{START - WARMUP}.parquet" in paths
+    assert f"snapshots/bybit_linear/BTCUSDT/{START - WARMUP}.parquet" in paths

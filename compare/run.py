@@ -16,13 +16,13 @@ the results; --ticks FILE takes them from a JSON file ({"binance_futures.BTCUSDT
 """
 import argparse
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import polars as pl
 
 import rules
-from fetch_ours import ASSETS, END, START, days
+from fetch_ours import ASSETS, END, START, WARMUP, days
 from to_raw import file_id
 
 SERIES = [f"{v}.{a}{q}" for v, q in (("binance_futures", "USDT"), ("bybit_linear", "USDT"), ("kraken", "USD"))
@@ -96,6 +96,14 @@ def read_feats(work: Path, series: str, start=START, end=END) -> pl.DataFrame:
 
 # ── the rules for one series ─────────────────────────────────────────────────────────────────────────
 
+# R2 matches trades by the exchange's own id, and is skipped where a source doesn't keep it
+# (SECOND_RECORDING.md, "Trade ids are matched only where both keep the exchange's own id")
+OWN_TRADE_IDS_LOST = {
+    "bybit_linear": "Bybit's trade ids are UUID strings; CryptoHFTData stores trade_id as an INT64 of its own, "
+                    "so the exchange's id isn't kept and trades can't be matched one by one",
+}
+
+
 def compare_series(series: str, a: Path, b: Path, tick: float | None, start=START, end=END) -> dict:
     venue = series.split(".")[0]
     fa, fb = read_feats(a, series, start, end), read_feats(b, series, start, end)
@@ -115,8 +123,9 @@ def compare_series(series: str, a: Path, b: Path, tick: float | None, start=STAR
                                           read_perp(b, series, "liquidations", start, end), both)]
     else:
         results += [rules._result(r, "skipped", {}, "not a perpetual") for r in ("R5", "R6", "R7")]
-    if venue == "bybit_linear" and results[1]["level"] != "skipped":
-        results[1]["note"] = "Bybit's trade ids are UUIDs; both sources' are hashed the same way before matching"
+    if venue in OWN_TRADE_IDS_LOST:
+        results[1] = rules._result("R2", "skipped", {"trades_a": ta.height, "trades_b": tb.height},
+                                   OWN_TRADE_IDS_LOST[venue])
     return {"series": series, "verdict": rules.verdict(results), "minutes_known_both": len(both),
             "minutes_known_ours_only_share": k["only_a_share"], "minutes_known_theirs_only_share": k["only_b_share"],
             "rules": results}
@@ -166,6 +175,14 @@ def check_paths(recordings, works):
         for r in recordings:
             if _overlap(w, r):
                 raise SystemExit(f"work folder {w} overlaps recording {r}: use a separate --work folder")
+
+
+def build_start(raw: Path, start=START) -> date:
+    """Where a recording's build starts: the warm-up day before the window if it has that day's book
+    (so the book is already rebuilt at the window's first minute), else the window's own start. The
+    rules read only the window's minutes either way."""
+    warm = start - WARMUP
+    return warm if (raw / "depth").is_dir() and any((raw / "depth").rglob(f"{warm}*.parquet")) else start
 
 
 def has_book(raw: Path) -> bool:
@@ -245,8 +262,9 @@ def main():
             raise SystemExit(f"--{name} {raw} has no recorded book (no depth files): converted or downloaded yet?")
     ticks = json.loads(args.ticks.read_text()) if args.ticks else ticks_from_exchanges(args.series)
     for name, raw in (("ours", ours), ("theirs", theirs)):
-        print(f"building {name}", flush=True)
-        build(raw, work / name, args.series, workers=args.workers, export_workers=args.export_workers,
+        first = build_start(raw)
+        print(f"building {name} from {first}", flush=True)
+        build(raw, work / name, args.series, first, workers=args.workers, export_workers=args.export_workers,
               adopt_old_markers=args.adopt_old_markers, recordings=(ours, theirs))
     report = {"window": f"{START} 00:00 to {END + timedelta(days=1)} 00:00 UTC",
               "package": crypto_lob_stream.__version__,

@@ -187,6 +187,20 @@ The builds of both sources were still running and no rule had been computed for 
 * **A series with no book in a build stops the run** before the build is marked finished, and a series
   missing from a day's coverage report is listed among the incidents.
 
+## Changes after the first results (30 Dec 2026)
+
+The first run (results 30 Dec 09:28 UTC) showed two faults in the comparison code. No rule or threshold
+changes; both make the code do what the rules above already say.
+
+* **Our book was read from the window's first minute, with nothing before it.** A book is rebuilt only
+  from a snapshot, and our first one on 18 Dec came at 08:39 (Binance futures), 01:34 (Bybit), 01:46
+  (Kraken): until then our minutes counted as unknown, 4.04% of the window on Binance futures, though
+  our recording has only about five minutes of outage that week (the daily coverage reports). The day
+  before the window is now downloaded and built too, wherever a recording has it; the rules still read
+  only the window's minutes.
+* **R2 ran for Bybit though the exchange's id isn't kept.** CryptoHFTData stores trade ids as INT64 of
+  its own, not Bybit's UUIDs, so R2 is skipped for Bybit, as the rule on trade ids says.
+
 ## Verdict
 
 Each series gets one of four verdicts, from the rules that apply to it:
