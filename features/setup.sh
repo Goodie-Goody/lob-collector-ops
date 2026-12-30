@@ -22,6 +22,12 @@ if [ "${1:-}" = "--off" ]; then sudo systemctl disable --now lob-features.timer;
 if [ "${1:-}" = "--old-off" ]; then sudo systemctl disable --now lob-features-old.service; echo "old days: stopped (what is done stays done)"; exit 0; fi
 
 if [ "${1:-}" = "--rebuild-off" ]; then sudo systemctl disable --now lob-features-rebuild.service; echo "rebuild: stopped (what is done stays done)"; exit 0; fi
+
+# a second recorder (oracle_setup.sh --second) records only: features are built and
+# published from the main one, which holds the tokens
+if [ "$(cat "$HOME/collector/role" 2>/dev/null)" = second ]; then
+  echo "this is a second recorder: features are built on the main one, not here"; exit 1
+fi
 UNTIL=""
 if [ "${1:-}" = "--rebuild-on" ]; then
   UNTIL="${2:-}"

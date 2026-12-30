@@ -28,6 +28,40 @@ Both are safe to run again. **`oracle_setup.sh` restarts the feeds**, one group 
 
 **Add or remove series** in `collector/series.json`, then run `oracle_setup.sh`. Keep each exchange and asset in only one group. Bybit spot allows 10 topics per subscription and each coin takes 2, so put at most 5 coins in a group.
 
+## Second recorder
+
+A second server (`lob-backup`, at a different provider from lob-collector) records the same series, so gaps in the main recording can be filled from it. It records only: no Hugging Face token, no upload and no features job.
+
+```bash
+git clone https://github.com/Goodie-Goody/lob-collector-ops.git ~/ops
+bash ~/ops/oracle_setup.sh --second
+```
+
+`--second` is remembered in `~/collector/role`, so later runs (`cd ~/ops && git pull && bash oracle_setup.sh`) keep it. In that role the setup:
+
+- refuses to run while `~/collector/hf_token` or `~/collector/hf_token_features` exists, or while an upload or features job is still set up there (switch those off first), and installs no upload job;
+- checks for a reboot on **Wednesdays** at 05:07 UTC, so the two servers are never down on the same morning;
+- runs `prune_by_space.py` daily at 02:00 UTC: when the raw files pass the limit in `~/collector/prune_gb` (50 GB if there is no such file), it deletes the oldest whole days. Today and yesterday are always kept.
+
+`features/setup.sh` refuses to run on a second recorder. Setting a server up as the main recorder again removes the clean-up first, since it deletes days without checking they are uploaded. Notifications work the same way as on the main one, once `~/collector/ntfy_topic` is in place; their titles carry the server's name.
+
+Before installing anything, the setup checks from the server that every exchange answers, and stops if one can't be reached or says the location is restricted: some locations are blocked. To check by hand:
+
+```bash
+for u in https://api.binance.com/api/v3/ping https://fapi.binance.com/fapi/v1/ping https://api.bybit.com/v5/market/time https://www.okx.com/api/v5/public/time https://api.exchange.coinbase.com/time https://api.kraken.com/0/public/Time; do printf '%-45s %s\n' "$u" "$(curl -s -m 10 "$u" | head -c 80)"; done
+```
+
+### How big raw messages would be
+
+`tools/measure_raw.py` records one group with the raw messages kept, into a folder of its own, and reports each table's size per day (Parquet as the recorder writes it) and the most memory it used. Messages wait in memory until each flush (every 120 s), so keeping them costs memory as well as disk: compare the peak with the group's memory without them (`anon` in its `memory.stat`). Run it on the second recorder, never on lob-collector:
+
+```bash
+nohup ~/collector/venv/bin/python ~/ops/tools/measure_raw.py bybit_b ~/raw-test > ~/raw-test.log 2>&1 &
+tail -f ~/raw-test.log
+```
+
+It uses the live recorder's settings and runs for an hour and a minute by default, the least it allows: one checkpoint interval, with time for the checkpoint to finish. Checkpoints are counted from the data and scaled to the 24 a day. It refuses a folder inside `~/collector/data`, and fails, with no figures, if no raw messages or no complete checkpoint were written, or if it is stopped early. Delete `~/raw-test` afterwards.
+
 ## Check that all is well
 
 ```bash

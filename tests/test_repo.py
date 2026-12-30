@@ -156,7 +156,8 @@ def test_every_protected_job_takes_the_shared_lock():
 def test_the_reboot_timer_runs_after_the_nightly_jobs_and_never_catches_up_at_boot():
     setup = (OPS / "oracle_setup.sh").read_text()
     timer = setup[setup.index("lob-reboot.timer >/dev/null"):]
-    at = re.search(r"OnCalendar=Sun \*-\*-\* (\d\d):(\d\d):00 UTC", timer)      # weekly: at most one gap a week
+    assert re.search(r"^\s*main\) REBOOT_DAY=Sun ;;", setup, re.M)               # the main recorder: Sundays
+    at = re.search(r"OnCalendar=\$REBOOT_DAY \*-\*-\* (\d\d):(\d\d):00 UTC", timer)  # weekly: at most one gap a week
     assert at and (3, 0) <= (int(at.group(1)), int(at.group(2))) < (12, 0)   # after upload 00:30 and features 01:15
     assert "Persistent=false" in timer[:400]                              # a missed morning is not made up at boot
     assert "reboot_if_needed.sh" in setup and "enable -q --now lob-reboot.timer" in setup
@@ -387,3 +388,11 @@ def test_the_manual_features_build_takes_the_same_lock():
     readme = (OPS / "README.md").read_text()
     line = next(x for x in readme.splitlines() if "features_daily.py --day" in x and "--no-upload" in x)
     assert line.startswith("flock -s ~/collector/jobs.lock "), line
+
+
+def test_the_reboot_notice_names_no_provider():
+    """The notice title already carries the server's name (notify.py); the script runs on servers at
+    more than one provider, so its own words name none."""
+    script = (OPS / "collector" / "reboot_if_needed.sh").read_text()
+    sent = re.search(r'notify\.send\("([^"]+)"', script)
+    assert sent and sent.group(1) == "Rebooting for updates"
