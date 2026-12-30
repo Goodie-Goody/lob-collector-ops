@@ -296,4 +296,29 @@ def test_an_hour_downloaded_later_gets_the_day_converted_again(tmp_path):
     assert again.get("redone") and again["depth_out"] == 12
     done = out / "_done" / "binance_futures" / "BTCUSDT" / f"{DAY}"
     done.write_text("")                                                        # a marker from before
-    assert to_raw.convert(src, out, DAY, DAY, v)[0].get("skipped") and done.read_text()
+    assert to_raw.convert(src, out, DAY, DAY, v, adopt_old_markers=True)[0].get("skipped") and done.read_text()
+    done.write_text("")
+    assert to_raw.convert(src, out, DAY, DAY, v)[0].get("redone") == "marker from an earlier version"
+
+
+def test_a_redo_that_stops_midway_isnt_left_marked_done(tmp_path, monkeypatch):
+    """The old marker goes before the first hour is rewritten: if the redo crashes and the files are
+    put back as they were, the next run still converts the day rather than trusting half of it."""
+    src, out = tmp_path / "chd", tmp_path / "raw"
+    v = {"binance_futures": "binance_futures"}
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT", _book_rows(3, 3, NS, "update", final=1000, prev=999))
+    to_raw.convert(src, out, DAY, DAY, v)
+    done = out / "_done" / "binance_futures" / "BTCUSDT" / f"{DAY}"
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT",
+          _book_rows(3, 3, NS + 3_600 * 10**9, "update", final=2000, prev=1999), hour=1)
+    real = to_raw.book
+    calls = []
+    def crash(*a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("killed")
+        return real(*a, **k)
+    monkeypatch.setattr(to_raw, "book", crash)
+    with pytest.raises(RuntimeError):
+        to_raw.convert(src, out, DAY, DAY, v)
+    assert not done.exists()

@@ -23,6 +23,7 @@ import polars as pl
 
 import rules
 from fetch_ours import ASSETS, END, START, days
+from to_raw import file_id
 
 SERIES = [f"{v}.{a}{q}" for v, q in (("binance_futures", "USDT"), ("bybit_linear", "USDT"), ("kraken", "USD"))
           for a in ASSETS]
@@ -122,8 +123,9 @@ def compare_series(series: str, a: Path, b: Path, tick: float | None, start=STAR
 
 
 def fingerprint(raw: Path, series=SERIES, start=START, end=END) -> str:
-    """What an export was made from: the package version and every raw file of the series in the
-    window, by name and size. A changed or added file changes it."""
+    """What an export was made from: the package version and every raw file of the series, by name,
+    size, modification time and a hash of its footer (to_raw.file_id). A changed or added file
+    changes it."""
     import hashlib
 
     import crypto_lob_stream
@@ -136,7 +138,7 @@ def fingerprint(raw: Path, series=SERIES, start=START, end=END) -> str:
     for p in sorted(raw.rglob("*.parquet")):
         rel = p.relative_to(raw).as_posix()
         if any(f"/{f}/" in f"/{rel}" for f in folders):
-            h.update(f"{rel}\t{p.stat().st_size}\n".encode())
+            h.update(f"{rel}\t{file_id(p)}\n".encode())
     return h.hexdigest()
 
 
@@ -153,29 +155,46 @@ def _write_marker(done: Path, value: dict):
     tmp.replace(done)                                # whole or not at all
 
 
+def _overlap(a: Path, b: Path) -> bool:
+    a, b = a.expanduser().resolve(), b.expanduser().resolve()
+    return a == b or a in b.parents or b in a.parents
+
+
+def check_paths(recordings, works):
+    """A work folder is cleared before it is rebuilt, so none may be, hold or sit inside a recording."""
+    for w in works:
+        for r in recordings:
+            if _overlap(w, r):
+                raise SystemExit(f"work folder {w} overlaps recording {r}: use a separate --work folder")
+
+
 def has_book(raw: Path) -> bool:
     return (raw / "depth").is_dir() and any((raw / "depth").rglob("*.parquet"))
 
 
-def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: int = 2, export_workers: int = 2):
+def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: int = 2, export_workers: int = 2,
+          adopt_old_markers: bool = False, recordings=()):
     """Export, then features. A finished export is skipped on a re-run only if it was made from the
     same raw files with the same package (its marker holds that fingerprint, and is written whole,
     last); otherwise the work folder is cleared and both are made again. A marker from before
-    fingerprints were kept is taken to match the files as they are now, and the fingerprint added.
+    fingerprints were kept can't say what it was made from, so it is rebuilt, unless
+    ``adopt_old_markers``: the caller knows the files haven't changed, and today's fingerprint is
+    recorded. ``recordings``: every input recording, none of which the work folder may overlap.
     The feature build skips finished months itself. Features run `workers` series at a time, each in
     its own process (numba inside), and each can take ~3 GB at its peak."""
     import shutil
 
     from crypto_lob_stream.export import run_export
     from crypto_lob_stream.features import build_features
+    check_paths({raw, *recordings}, [work])
     if not has_book(raw):
         raise SystemExit(f"{raw} has no recorded book (no depth files): converted or downloaded yet?")
     done = work / "_export_done.json"
     want = {"series": sorted(series), "start": str(start), "end": str(end), "inputs": fingerprint(raw, series, start, end)}
     have = _read_marker(done)
-    if have is not None and "inputs" not in have and {k: have.get(k) for k in ("series", "start", "end")} == \
-            {k: want[k] for k in ("series", "start", "end")}:
-        print(f"{work}: export marker from an earlier version, taken to match today's files", flush=True)
+    if adopt_old_markers and have is not None and "inputs" not in have and \
+            {k: have.get(k) for k in ("series", "start", "end")} == {k: want[k] for k in ("series", "start", "end")}:
+        print(f"{work}: export marker from an earlier version, adopted as asked", flush=True)
         _write_marker(done, want)
         have = want
     if have != want:
@@ -215,15 +234,20 @@ def main():
     ap.add_argument("--workers", type=int, default=2, help="series whose features are built at once (each up to ~3 GB)")
     ap.add_argument("--export-workers", type=int, default=2,
                     help="series exported at once, in one process (a busy book's export can take several GB)")
+    ap.add_argument("--adopt-old-markers", action="store_true",
+                    help="keep builds marked finished by an earlier version, which kept no fingerprint; only if "
+                         "the recordings haven't changed since")
     args = ap.parse_args()
     ours, theirs, work, out = (p.expanduser() for p in (args.ours, args.theirs, args.work, args.out))
+    check_paths([ours, theirs], [work / "ours", work / "theirs"])   # before anything is built or cleared
     for name, raw in (("ours", ours), ("theirs", theirs)):          # both there before hours of building
         if not has_book(raw):
             raise SystemExit(f"--{name} {raw} has no recorded book (no depth files): converted or downloaded yet?")
     ticks = json.loads(args.ticks.read_text()) if args.ticks else ticks_from_exchanges(args.series)
     for name, raw in (("ours", ours), ("theirs", theirs)):
         print(f"building {name}", flush=True)
-        build(raw, work / name, args.series, workers=args.workers, export_workers=args.export_workers)
+        build(raw, work / name, args.series, workers=args.workers, export_workers=args.export_workers,
+              adopt_old_markers=args.adopt_old_markers, recordings=(ours, theirs))
     report = {"window": f"{START} 00:00 to {END + timedelta(days=1)} 00:00 UTC",
               "package": crypto_lob_stream.__version__,
               "run_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),

@@ -68,6 +68,18 @@ def read_hours(root: Path, exchange: str, kind: str, symbol: str, day: date, hou
     return pl.concat([pl.read_parquet(f) for f in files], how="diagonal_relaxed") if files else pl.DataFrame()
 
 
+def file_id(p: Path) -> str:
+    """Size, modification time and a hash of the last 64 KiB, which in a parquet file holds the
+    footer: the row counts, column statistics and offsets. A rewritten file changes it even at the
+    same size, without reading the whole file (hundreds of GB across the window)."""
+    import hashlib
+    st = p.stat()
+    with p.open("rb") as f:
+        f.seek(max(0, st.st_size - 65536))
+        tail = hashlib.sha256(f.read()).hexdigest()[:16]
+    return f"{st.st_size}\t{st.st_mtime_ns}\t{tail}"
+
+
 def source_files(root: Path, exchange: str, symbol: str, day: date) -> str:
     """Their files a day is made from, by kind, hour and size: an hour missing at first (a 404)
     and downloaded later changes it, and the day is converted again."""
@@ -75,7 +87,7 @@ def source_files(root: Path, exchange: str, symbol: str, day: date) -> str:
     for kind_dir in sorted(root.joinpath(exchange).glob("*")):
         folder = kind_dir / symbol / day.isoformat()
         for f in sorted(folder.glob("[0-2][0-9].parquet")) if folder.is_dir() else []:
-            lines.append(f"{kind_dir.name}/{f.name}\t{f.stat().st_size}")
+            lines.append(f"{kind_dir.name}/{f.name}\t{file_id(f)}")
     return "\n".join(lines) + "\n"
 
 
@@ -185,12 +197,17 @@ def liquidations(venue: str, df: pl.DataFrame, exchange_name: str, asset: str) -
         side.alias("side"), pl.col("price").cast(pl.Float64), pl.col("quantity").cast(pl.Float64))
 
 
-def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols=None) -> list[dict]:
+def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols=None,
+            adopt_old_markers: bool = False) -> list[dict]:
     """Every series and day in the window, an hour at a time: a day of a busy book is about a
     hundred million rows, more than a laptop's memory, and every step here works on rows or on one
     snapshot message, which never spans two of their hourly files. Each hour is written as a flush
     file in the recorder's layout, which the export reads. ``symbols``: {(venue, plain symbol): our
-    asset name}. A day is marked done only once all its hours are written."""
+    asset name}. A day is marked done only once all its hours are written, with the list of their
+    files it was made from; a day whose files have changed is converted again. A marker from before
+    that list was kept can't say what it was made from, so the day is converted again, unless
+    ``adopt_old_markers``: the caller knows the files haven't changed since, and the current list
+    is recorded."""
     from crypto_lob_stream.venues import native_symbol
     report = []
     for venue, exchange in venues.items():
@@ -205,14 +222,15 @@ def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols
                 sources = source_files(src, exchange, sym, d)
                 if done.exists():
                     before = done.read_text()
-                    if before == "":                  # a marker from before sources were kept: adopt them
+                    if before == "" and adopt_old_markers:   # from before sources were kept: adopted on request
                         done.write_text(sources)
                         before = sources
                     if before == sources:             # finished in an earlier run, from the same files
                         report.append({**notes, "skipped": "converted before"})
                         d += timedelta(days=1)
                         continue
-                    notes["redone"] = "their files changed since"
+                    notes["redone"] = "marker from an earlier version" if before == "" else "their files changed since"
+                    done.unlink()                     # gone before any hour is rewritten: a crash midway isn't done
                 for h in range(24):
                     dep, snp, n = book(venue, read_hours(src, exchange, "orderbook", sym, d, h), venue, asset)
                     for k, v in n.items():
@@ -251,8 +269,12 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--start", type=date.fromisoformat, default=date(2026, 12, 18))
     ap.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 26))
+    ap.add_argument("--adopt-old-markers", action="store_true",
+                    help="keep days marked done by an earlier version, which kept no file list; only if their "
+                         "files haven't changed since")
     args = ap.parse_args()
-    for row in convert(args.cryptohftdata.expanduser(), args.out.expanduser(), args.start, args.end):
+    for row in convert(args.cryptohftdata.expanduser(), args.out.expanduser(), args.start, args.end,
+                       adopt_old_markers=args.adopt_old_markers):
         print(json.dumps(row))
 
 

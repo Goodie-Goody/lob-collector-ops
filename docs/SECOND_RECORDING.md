@@ -178,9 +178,12 @@ The builds of both sources were still running and no rule had been computed for 
   nearest unmatched one in time order could count fewer matches with one source first than with the
   other: with A at 0 and 2 s and B at 1.8 and 3.8 s, A first matches both, B first only one. The largest
   matching is the same either way, and never fewer than the old count.
-* **A recording that changes after it was built is built again.** The build's finished mark holds the
-  raw files' names and sizes and the package version; if they differ, the work folder is cleared and
-  both builds run again. Converting CryptoHFTData's files works the same way per day.
+* **A recording that changes after it was built is built again.** The build's finished mark holds each
+  raw file's name, size, modification time and a hash of its parquet footer, and the package version;
+  if they differ, the work folder is cleared and both builds run again. Converting CryptoHFTData's
+  files works the same way per day. A mark from before this was kept is rebuilt, unless the run is
+  told with `--adopt-old-markers` that the files haven't changed since. A work folder may not be,
+  hold or sit inside either recording, since it is cleared before a rebuild.
 * **A series with no book in a build stops the run** before the build is marked finished, and a series
   missing from a day's coverage report is listed among the incidents.
 

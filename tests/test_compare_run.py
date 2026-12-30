@@ -2,6 +2,7 @@
 are applied to the right files, our own recording is downloaded into the dataset's layout, and the
 incident list shows what the logs say."""
 import json
+import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -318,15 +319,53 @@ def test_a_changed_raw_file_clears_and_rebuilds_the_work_folder(tmp_path, monkey
     assert runs == [1, 1] and not stale.exists()                              # exported again, old features gone
 
 
-def test_a_marker_from_before_fingerprints_is_adopted_not_rebuilt(tmp_path, monkeypatch):
-    """The laptop's work folders were made by the earlier version: hours of building, kept."""
+def test_a_marker_from_before_fingerprints_is_rebuilt_unless_adopted(tmp_path, monkeypatch):
+    """An old marker can't say what it was made from: rebuilt by default; kept only when asked."""
     runs = _fake_build(monkeypatch)
     _raw_file(tmp_path / "raw")
+    old = json.dumps({"series": ["kraken.BTCUSD"], "start": str(DAY), "end": str(DAY)})
     (tmp_path / "work").mkdir()
-    (tmp_path / "work" / "_export_done.json").write_text(json.dumps(
-        {"series": ["kraken.BTCUSD"], "start": str(DAY), "end": str(DAY)}))
-    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    (tmp_path / "work" / "_export_done.json").write_text(old)
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, adopt_old_markers=True)
     assert runs == [] and "inputs" in json.loads((tmp_path / "work" / "_export_done.json").read_text())
+    (tmp_path / "work" / "_export_done.json").write_text(old)
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1]
+
+
+def test_a_rewritten_file_of_the_same_size_rebuilds(tmp_path, monkeypatch):
+    runs = _fake_build(monkeypatch)
+    f = _raw_file(tmp_path / "raw")
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    st = f.stat()
+    f.write_bytes(b"y")                                                      # same size, other content
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))                         # even with the old time
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1, 1]
+
+
+@pytest.mark.parametrize("work", ["raw", "raw/inside", ".", "other"])
+def test_a_work_folder_overlapping_a_recording_is_refused_before_anything_is_deleted(tmp_path, monkeypatch, work):
+    runs = _fake_build(monkeypatch)
+    f = _raw_file(tmp_path / "raw")
+    other = _raw_file(tmp_path / "other")
+    (tmp_path / "raw" / "inside").mkdir()
+    with pytest.raises(SystemExit, match="overlaps recording"):
+        run.build(tmp_path / "raw", tmp_path / work, ["kraken.BTCUSD"], DAY, DAY, recordings=[tmp_path / "other"])
+    assert runs == [] and f.exists() and other.exists()
+
+
+def test_main_checks_both_work_folders_against_both_recordings(tmp_path, monkeypatch):
+    """Building ours must not clear theirs: --work inside --theirs is refused before any build."""
+    runs = _fake_build(monkeypatch)
+    _raw_file(tmp_path / "ours")
+    theirs_file = _raw_file(tmp_path / "theirs")
+    monkeypatch.setattr(sys, "argv", ["run", "--ours", str(tmp_path / "ours"), "--theirs", str(tmp_path / "theirs"),
+                                      "--work", str(tmp_path / "theirs" / "w"), "--out", str(tmp_path / "out"),
+                                      "--ticks", str(tmp_path / "t.json")])
+    with pytest.raises(SystemExit, match="overlaps recording"):
+        run.main()
+    assert runs == [] and theirs_file.exists()
 
 
 def test_a_half_written_marker_means_not_done(tmp_path, monkeypatch):
