@@ -69,15 +69,14 @@ def read_hours(root: Path, exchange: str, kind: str, symbol: str, day: date, hou
 
 
 def file_id(p: Path) -> str:
-    """Size, modification time and a hash of the last 64 KiB, which in a parquet file holds the
-    footer: the row counts, column statistics and offsets. A rewritten file changes it even at the
-    same size, without reading the whole file (hundreds of GB across the window)."""
+    """The file's size and a hash of all of it (BLAKE2b, read 8 MiB at a time): any change to its
+    contents changes it, whatever its size or modification time."""
     import hashlib
-    st = p.stat()
+    h = hashlib.blake2b(digest_size=16)
     with p.open("rb") as f:
-        f.seek(max(0, st.st_size - 65536))
-        tail = hashlib.sha256(f.read()).hexdigest()[:16]
-    return f"{st.st_size}\t{st.st_mtime_ns}\t{tail}"
+        for block in iter(lambda: f.read(8 << 20), b""):
+            h.update(block)
+    return f"{p.stat().st_size}\t{h.hexdigest()}"
 
 
 def source_files(root: Path, exchange: str, symbol: str, day: date) -> str:

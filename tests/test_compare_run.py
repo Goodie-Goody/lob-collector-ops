@@ -338,11 +338,30 @@ def test_a_marker_from_before_fingerprints_is_rebuilt_unless_adopted(tmp_path, m
     old = json.dumps({"series": ["kraken.BTCUSD"], "start": str(DAY), "end": str(DAY)})
     (tmp_path / "work").mkdir()
     (tmp_path / "work" / "_export_done.json").write_text(old)
-    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, adopt_old_markers=True)
+    import crypto_lob_stream
+    with pytest.raises(SystemExit, match="can't adopt a build made with other code"):
+        run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, adopt_old_markers="0.0.1")
+    assert runs == []                                                      # refused, nothing rebuilt or cleared
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY,
+              adopt_old_markers=crypto_lob_stream.__version__)
     assert runs == [] and "inputs" in json.loads((tmp_path / "work" / "_export_done.json").read_text())
     (tmp_path / "work" / "_export_done.json").write_text(old)
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
     assert runs == [1]
+
+
+def test_a_change_inside_a_large_file_rebuilds(tmp_path, monkeypatch):
+    """One byte changed in the middle of a 1 MiB file, same size and modification time: rebuilt."""
+    runs = _fake_build(monkeypatch)
+    f = _raw_file(tmp_path / "raw", size=1 << 20)
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    st = f.stat()
+    data = bytearray(f.read_bytes())
+    data[len(data) // 2] ^= 1
+    f.write_bytes(bytes(data))
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1, 1]
 
 
 def test_a_rewritten_file_of_the_same_size_rebuilds(tmp_path, monkeypatch):
@@ -432,8 +451,14 @@ def test_main_builds_each_recording_from_its_own_start(tmp_path, monkeypatch):
     assert starts == {"ours": run.START - run.WARMUP, "theirs": run.START}
 
 
-def test_the_fetch_takes_the_warm_up_day_too():
-    from fetch_ours import START, WARMUP, wanted
-    paths = wanted(START - WARMUP)
+def test_the_fetch_takes_the_warm_up_day_too(tmp_path, monkeypatch):
+    """Through the command line, offline: the paths it asks for include the day before the window."""
+    import fetch_ours
+    asked = []
+    monkeypatch.setattr(fetch_ours, "fetch", lambda out, paths, workers=4: asked.extend(paths) or {})
+    monkeypatch.setattr(sys, "argv", ["fetch_ours", "--out", str(tmp_path)])
+    fetch_ours.main()
+    START, WARMUP = fetch_ours.START, fetch_ours.WARMUP
+    paths = set(asked)
     assert f"depth/binance_futures/BTCUSDT/{START - WARMUP}.parquet" in paths
     assert f"snapshots/bybit_linear/BTCUSDT/{START - WARMUP}.parquet" in paths

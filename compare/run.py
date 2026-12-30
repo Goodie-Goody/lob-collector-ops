@@ -132,22 +132,26 @@ def compare_series(series: str, a: Path, b: Path, tick: float | None, start=STAR
 
 
 def fingerprint(raw: Path, series=SERIES, start=START, end=END) -> str:
-    """What an export was made from: the package version and every raw file of the series, by name,
-    size, modification time and a hash of its footer (to_raw.file_id). A changed or added file
-    changes it."""
+    """What an export was made from: the package version and every raw file of the series dated from
+    the warm-up day to the day after the window (an hour's file is named by its end), by name, size
+    and a hash of its whole contents (to_raw.file_id). A changed or added file changes it. Files are
+    hashed four at a time; for the full window this reads every byte once (minutes, not hours)."""
     import hashlib
+    from concurrent.futures import ThreadPoolExecutor
 
     import crypto_lob_stream
+    from crypto_lob_stream.venues import native_symbol
     h = hashlib.sha256(crypto_lob_stream.__version__.encode())
-    folders = set()
-    for s in series:
-        venue, _, asset = _names(s)
-        from crypto_lob_stream.venues import native_symbol
-        folders.add(native_symbol(venue, s.split(".")[1]))
+    folders = {native_symbol(s.split(".")[0], s.split(".")[1]) for s in series}
+    dates = {str(d) for d in days(start - WARMUP, end + timedelta(days=1))}
+    files = []
     for p in sorted(raw.rglob("*.parquet")):
         rel = p.relative_to(raw).as_posix()
-        if any(f"/{f}/" in f"/{rel}" for f in folders):
-            h.update(f"{rel}\t{file_id(p)}\n".encode())
+        if any(f"/{f}/" in f"/{rel}" for f in folders) and p.name[:10] in dates:
+            files.append((rel, p))
+    with ThreadPoolExecutor(4) as pool:
+        for (rel, _), fid in zip(files, pool.map(lambda x: file_id(x[1]), files), strict=True):
+            h.update(f"{rel}\t{fid}\n".encode())
     return h.hexdigest()
 
 
@@ -190,13 +194,14 @@ def has_book(raw: Path) -> bool:
 
 
 def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: int = 2, export_workers: int = 2,
-          adopt_old_markers: bool = False, recordings=()):
+          adopt_old_markers: str | None = None, recordings=()):
     """Export, then features. A finished export is skipped on a re-run only if it was made from the
     same raw files with the same package (its marker holds that fingerprint, and is written whole,
     last); otherwise the work folder is cleared and both are made again. A marker from before
     fingerprints were kept can't say what it was made from, so it is rebuilt, unless
-    ``adopt_old_markers``: the caller knows the files haven't changed, and today's fingerprint is
-    recorded. ``recordings``: every input recording, none of which the work folder may overlap.
+    ``adopt_old_markers`` names the package version it was built with: the caller knows the files
+    haven't changed since, and that version must be the one installed now (else it is refused), so
+    neither the inputs nor the code differ. Today's fingerprint is then recorded. ``recordings``: every input recording, none of which the work folder may overlap.
     The feature build skips finished months itself. Features run `workers` series at a time, each in
     its own process (numba inside), and each can take ~3 GB at its peak."""
     import shutil
@@ -209,6 +214,11 @@ def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: i
     done = work / "_export_done.json"
     want = {"series": sorted(series), "start": str(start), "end": str(end), "inputs": fingerprint(raw, series, start, end)}
     have = _read_marker(done)
+    if adopt_old_markers and have is not None and "inputs" not in have:
+        import crypto_lob_stream
+        if adopt_old_markers != crypto_lob_stream.__version__:
+            raise SystemExit(f"{work} was built with crypto-lob-stream {adopt_old_markers}; {crypto_lob_stream.__version__} "
+                             "is installed: can't adopt a build made with other code (install it, or rebuild)")
     if adopt_old_markers and have is not None and "inputs" not in have and \
             {k: have.get(k) for k in ("series", "start", "end")} == {k: want[k] for k in ("series", "start", "end")}:
         print(f"{work}: export marker from an earlier version, adopted as asked", flush=True)
@@ -251,9 +261,11 @@ def main():
     ap.add_argument("--workers", type=int, default=2, help="series whose features are built at once (each up to ~3 GB)")
     ap.add_argument("--export-workers", type=int, default=2,
                     help="series exported at once, in one process (a busy book's export can take several GB)")
-    ap.add_argument("--adopt-old-markers", action="store_true",
-                    help="keep builds marked finished by an earlier version, which kept no fingerprint; only if "
-                         "the recordings haven't changed since")
+    ap.add_argument("--adopt-old-markers", metavar="VERSION",
+                    help="keep builds marked finished by an earlier version of this script, which kept no "
+                         "fingerprint: give the crypto-lob-stream version they were built with (the results "
+                         "file names it); only if the recordings haven't changed since, and only while that "
+                         "version is installed")
     args = ap.parse_args()
     ours, theirs, work, out = (p.expanduser() for p in (args.ours, args.theirs, args.work, args.out))
     check_paths([ours, theirs], [work / "ours", work / "theirs"])   # before anything is built or cleared
