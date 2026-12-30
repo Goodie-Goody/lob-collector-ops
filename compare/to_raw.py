@@ -68,6 +68,17 @@ def read_hours(root: Path, exchange: str, kind: str, symbol: str, day: date, hou
     return pl.concat([pl.read_parquet(f) for f in files], how="diagonal_relaxed") if files else pl.DataFrame()
 
 
+def source_files(root: Path, exchange: str, symbol: str, day: date) -> str:
+    """Their files a day is made from, by kind, hour and size: an hour missing at first (a 404)
+    and downloaded later changes it, and the day is converted again."""
+    lines = []
+    for kind_dir in sorted(root.joinpath(exchange).glob("*")):
+        folder = kind_dir / symbol / day.isoformat()
+        for f in sorted(folder.glob("[0-2][0-9].parquet")) if folder.is_dir() else []:
+            lines.append(f"{kind_dir.name}/{f.name}\t{f.stat().st_size}")
+    return "\n".join(lines) + "\n"
+
+
 def hour_file(out: Path, table: str, venue: str, folder: str, day: date, hour: int) -> Path:
     """Where one hour goes: a flush file in the recorder's layout, named, as the recorder names
     them, for when it was saved: the end of the hour."""
@@ -191,10 +202,17 @@ def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols
             while d <= end:
                 notes = {"series": f"{venue}.{asset}", "day": d.isoformat()}
                 done = out / "_done" / venue / folder / d.isoformat()
-                if done.exists():                     # finished in an earlier run
-                    report.append({**notes, "skipped": "converted before"})
-                    d += timedelta(days=1)
-                    continue
+                sources = source_files(src, exchange, sym, d)
+                if done.exists():
+                    before = done.read_text()
+                    if before == "":                  # a marker from before sources were kept: adopt them
+                        done.write_text(sources)
+                        before = sources
+                    if before == sources:             # finished in an earlier run, from the same files
+                        report.append({**notes, "skipped": "converted before"})
+                        d += timedelta(days=1)
+                        continue
+                    notes["redone"] = "their files changed since"
                 for h in range(24):
                     dep, snp, n = book(venue, read_hours(src, exchange, "orderbook", sym, d, h), venue, asset)
                     for k, v in n.items():
@@ -219,7 +237,9 @@ def convert(src: Path, out: Path, start: date, end: date, venues=VENUES, symbols
                         notes[f"{table}_out"] = notes.get(f"{table}_out", 0) + df.height
                     del dep, snp, tables
                 done.parent.mkdir(parents=True, exist_ok=True)
-                done.touch()                          # only once every hour of the day is written
+                tmp = done.with_name(done.name + ".part")
+                tmp.write_text(sources)               # only once every hour of the day is written
+                tmp.replace(done)
                 report.append(notes)
                 d += timedelta(days=1)
     return report

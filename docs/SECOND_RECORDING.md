@@ -163,10 +163,26 @@ incident list above).
 * **The same price or size** means within one part in 10^9 of the larger, for R2 and R7, so a number
   written with different digits isn't a difference. R7 matches one to one: each liquidation, in time
   order, takes the nearest unmatched one in the other source with the same side, price and size.
+  (Changed on 30 Dec, before anything was computed: see below.)
 * **A rank correlation that can't be computed** (fewer than 3 minutes, or one source constant) fails its
   rule; with fewer than 3 minutes known in both, R1, R3 and R6 are skipped instead, and the cards say so.
 * **The package version is the one the server uses**, `PKG_VERSION` in `features/setup.sh`, so the
   feature code compared is the code that made the published features. It is recorded with the results.
+
+## Details changed on review (30 Dec 2026, before anything was computed)
+
+The builds of both sources were still running and no rule had been computed for any series.
+
+* **R7 counts the largest number of one-to-one matches there are**, with the same conditions as before
+  (same side, price and size within one part in 10^9, exchange times within the allowance). Taking the
+  nearest unmatched one in time order could count fewer matches with one source first than with the
+  other: with A at 0 and 2 s and B at 1.8 and 3.8 s, A first matches both, B first only one. The largest
+  matching is the same either way, and never fewer than the old count.
+* **A recording that changes after it was built is built again.** The build's finished mark holds the
+  raw files' names and sizes and the package version; if they differ, the work folder is cleared and
+  both builds run again. Converting CryptoHFTData's files works the same way per day.
+* **A series with no book in a build stops the run** before the build is marked finished, and a series
+  missing from a day's coverage report is listed among the incidents.
 
 ## Verdict
 

@@ -161,8 +161,11 @@ def test_incidents_lists_reconnects_starts_and_outages(tmp_path):
                    "depth/binance_futures/ETHUSDT,depth,9,00:00:00,23:59:59,100,0,0,0\n"
                    "depth/binance/BTCUSDT,depth,9,00:00:00,23:59:59,99.1,5,99,60\n")
     out = incidents.outages(tmp_path, DAY, DAY)
-    assert out == [{"day": str(DAY), "series": "binance_futures/BTCUSDT", "outages": "3", "outage_s": "79",
-                    "longest_outage_s": "50", "available_pct": "99.909"}]              # no spot, no clean series
+    found = [r for r in out if "not in the coverage report" not in r["series"]]
+    assert found == [{"day": str(DAY), "series": "binance_futures/BTCUSDT", "outages": "3", "outage_s": "79",
+                      "longest_outage_s": "50", "available_pct": "99.909"}]            # no spot, no clean series
+    absent = sorted(r["series"].split(" ")[0] for r in out if "not in the coverage report" in r["series"])
+    assert len(absent) == 7 and "binance_futures/ETHUSDT" not in absent           # ETH was there, with no outage
     assert "| day | series |" in incidents.table(out)
 
 
@@ -214,7 +217,7 @@ def test_a_finished_export_is_not_run_again(tmp_path, monkeypatch):
     f = tmp_path / "raw" / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet"
     f.parent.mkdir(parents=True)
     f.write_bytes(b"x")
-    monkeypatch.setattr(ex, "run_export", lambda raw, work, *a, **kw: runs.append(a) or _exported(work))
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, series, *a, **kw: runs.append(a) or _exported(work, series))
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, workers=3)
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, workers=3)
     assert len(runs) == 1 and len(feats) == 2 and feats[0]["workers"] == 3   # features skip their own finished months
@@ -223,10 +226,11 @@ def test_a_finished_export_is_not_run_again(tmp_path, monkeypatch):
 
 
 
-def _exported(work):
+def _exported(work, series=("kraken.BTCUSD",), rows=1):
     p = Path(work) / "raw" / "kraken" / "orderbook" / "BTCUSD" / str(DAY) / "00.parquet"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"x")
+    return [{"series": s, "book_rows": rows} for s in series]
 
 
 def test_a_source_with_no_book_is_refused_before_anything_is_built(tmp_path, monkeypatch):
@@ -243,14 +247,16 @@ def test_an_export_that_wrote_nothing_is_not_marked_done(tmp_path, monkeypatch):
     f = tmp_path / "raw" / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet"
     f.parent.mkdir(parents=True)
     f.write_bytes(b"x")
-    monkeypatch.setattr(ex, "run_export", lambda *a, **kw: None)
-    with pytest.raises(SystemExit, match="wrote nothing"):
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, series, *a, **kw: _exported(work, series, rows=0))
+    with pytest.raises(SystemExit, match="found no book for kraken.BTCUSD"):
         run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
     assert not (tmp_path / "work" / "_export_done.json").exists()
 
 
 def test_the_run_stops_at_once_if_a_source_is_missing(tmp_path, monkeypatch):
     (tmp_path / "ours" / "depth").mkdir(parents=True)
+    (tmp_path / "ours" / "depth" / "x.parquet").write_bytes(b"x")
+    (tmp_path / "theirs" / "depth").mkdir(parents=True)                 # there, but empty
     monkeypatch.setattr(run, "ticks_from_exchanges", lambda *a: pytest.fail("got as far as the tick sizes"))
     monkeypatch.setattr("sys.argv", ["run.py", "--ours", str(tmp_path / "ours"), "--theirs", str(tmp_path / "theirs"),
                                      "--work", str(tmp_path / "w"), "--out", str(tmp_path / "o")])
@@ -266,7 +272,79 @@ def test_the_export_runs_as_many_series_at_once_as_asked(tmp_path, monkeypatch):
     f.parent.mkdir(parents=True)
     f.write_bytes(b"x")
     seen = []
-    monkeypatch.setattr(ex, "run_export", lambda raw, work, *a, **kw: seen.append(kw.get("workers")) or _exported(work))
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, series, *a, **kw: seen.append(kw.get("workers")) or _exported(work, series))
     monkeypatch.setattr(ft, "build_features", lambda *a, **kw: None)
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, export_workers=1)
     assert seen == [1]
+
+
+def test_a_reconnect_on_one_feed_isnt_read_as_a_start_on_the_other(tmp_path):
+    """Binance main and aux disconnect and reconnect in turn: two reconnects, no start."""
+    p = tmp_path / "connections" / "binance_futures" / "ALL" / f"{DAY}.parquet"
+    p.parent.mkdir(parents=True)
+    pl.DataFrame({"timestamp_ms": [MS0 + k * 1000 for k in range(4)], "exchange": ["binance_futures"] * 4,
+                  "asset": ["ALL"] * 4, "feed": ["main", "aux", "main", "aux"],
+                  "event": ["disconnect", "disconnect", "connect", "connect"], "detail": [""] * 4}).write_parquet(p)
+    assert [r["event"] for r in incidents.connections(tmp_path, DAY, DAY)] == ["disconnect", "disconnect", "connect", "connect"]
+
+
+def _fake_build(monkeypatch):
+    import crypto_lob_stream.export as ex
+    import crypto_lob_stream.features as ft
+    runs = []
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, series, *a, **kw: runs.append(1) or _exported(work, series))
+    monkeypatch.setattr(ft, "build_features", lambda *a, **kw: None)
+    return runs
+
+
+def _raw_file(root, size=1):
+    f = root / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"x" * size)
+    return f
+
+
+def test_a_changed_raw_file_clears_and_rebuilds_the_work_folder(tmp_path, monkeypatch):
+    runs = _fake_build(monkeypatch)
+    _raw_file(tmp_path / "raw")
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    stale = tmp_path / "work" / "features" / "kraken.BTCUSD" / "2026-12.parquet"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"old")
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1] and stale.exists()                                    # same files: kept
+    _raw_file(tmp_path / "raw", size=2)                                       # the recording changed
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1, 1] and not stale.exists()                              # exported again, old features gone
+
+
+def test_a_marker_from_before_fingerprints_is_adopted_not_rebuilt(tmp_path, monkeypatch):
+    """The laptop's work folders were made by the earlier version: hours of building, kept."""
+    runs = _fake_build(monkeypatch)
+    _raw_file(tmp_path / "raw")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "_export_done.json").write_text(json.dumps(
+        {"series": ["kraken.BTCUSD"], "start": str(DAY), "end": str(DAY)}))
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [] and "inputs" in json.loads((tmp_path / "work" / "_export_done.json").read_text())
+
+
+def test_a_half_written_marker_means_not_done(tmp_path, monkeypatch):
+    runs = _fake_build(monkeypatch)
+    _raw_file(tmp_path / "raw")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "_export_done.json").write_text('{"series": ["kra')
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert runs == [1] and json.loads((tmp_path / "work" / "_export_done.json").read_text())["inputs"]
+
+
+def test_an_old_file_of_another_series_doesnt_make_an_empty_export_look_done(tmp_path, monkeypatch):
+    import crypto_lob_stream.export as ex
+    _raw_file(tmp_path / "raw")
+    other = tmp_path / "work" / "raw" / "binance_futures" / "orderbook" / "BTCUSDT" / str(DAY) / "00.parquet"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"x")
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, series, *a, **kw: [{"series": s, "book_rows": 0} for s in series])
+    with pytest.raises(SystemExit, match="found no book"):
+        run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert not (tmp_path / "work" / "_export_done.json").exists()

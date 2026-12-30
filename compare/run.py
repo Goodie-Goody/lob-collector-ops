@@ -121,21 +121,72 @@ def compare_series(series: str, a: Path, b: Path, tick: float | None, start=STAR
             "rules": results}
 
 
+def fingerprint(raw: Path, series=SERIES, start=START, end=END) -> str:
+    """What an export was made from: the package version and every raw file of the series in the
+    window, by name and size. A changed or added file changes it."""
+    import hashlib
+
+    import crypto_lob_stream
+    h = hashlib.sha256(crypto_lob_stream.__version__.encode())
+    folders = set()
+    for s in series:
+        venue, _, asset = _names(s)
+        from crypto_lob_stream.venues import native_symbol
+        folders.add(native_symbol(venue, s.split(".")[1]))
+    for p in sorted(raw.rglob("*.parquet")):
+        rel = p.relative_to(raw).as_posix()
+        if any(f"/{f}/" in f"/{rel}" for f in folders):
+            h.update(f"{rel}\t{p.stat().st_size}\n".encode())
+    return h.hexdigest()
+
+
+def _read_marker(done: Path):
+    try:
+        return json.loads(done.read_text())
+    except (OSError, ValueError):
+        return None                                  # missing or half-written: not done
+
+
+def _write_marker(done: Path, value: dict):
+    tmp = done.with_name(done.name + ".part")
+    tmp.write_text(json.dumps(value))
+    tmp.replace(done)                                # whole or not at all
+
+
+def has_book(raw: Path) -> bool:
+    return (raw / "depth").is_dir() and any((raw / "depth").rglob("*.parquet"))
+
+
 def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: int = 2, export_workers: int = 2):
-    """Export, then features. A finished export is skipped on a re-run (its marker is written last);
-    the feature build skips finished months itself. Features run `workers` series at a time, each in
+    """Export, then features. A finished export is skipped on a re-run only if it was made from the
+    same raw files with the same package (its marker holds that fingerprint, and is written whole,
+    last); otherwise the work folder is cleared and both are made again. A marker from before
+    fingerprints were kept is taken to match the files as they are now, and the fingerprint added.
+    The feature build skips finished months itself. Features run `workers` series at a time, each in
     its own process (numba inside), and each can take ~3 GB at its peak."""
+    import shutil
+
     from crypto_lob_stream.export import run_export
     from crypto_lob_stream.features import build_features
-    if not (raw / "depth").is_dir() or not any((raw / "depth").rglob("*.parquet")):
+    if not has_book(raw):
         raise SystemExit(f"{raw} has no recorded book (no depth files): converted or downloaded yet?")
     done = work / "_export_done.json"
-    want = {"series": sorted(series), "start": str(start), "end": str(end)}
-    if not done.exists() or json.loads(done.read_text()) != want:
-        run_export(str(raw), str(work), list(series), start, end, workers=export_workers)
-        if not any((work / "raw").rglob("*.parquet")):
-            raise SystemExit(f"exporting {raw} wrote nothing: not marking it done")
-        done.write_text(json.dumps(want))
+    want = {"series": sorted(series), "start": str(start), "end": str(end), "inputs": fingerprint(raw, series, start, end)}
+    have = _read_marker(done)
+    if have is not None and "inputs" not in have and {k: have.get(k) for k in ("series", "start", "end")} == \
+            {k: want[k] for k in ("series", "start", "end")}:
+        print(f"{work}: export marker from an earlier version, taken to match today's files", flush=True)
+        _write_marker(done, want)
+        have = want
+    if have != want:
+        if work.exists():
+            shutil.rmtree(work)                      # made from other files: none of it can be kept
+        stats = run_export(str(raw), str(work), list(series), start, end, workers=export_workers)
+        empty = [st["series"] for st in stats if not st.get("book_rows")]
+        if empty:
+            raise SystemExit(f"exporting {raw} found no book for {', '.join(empty)}: not marking it done")
+        work.mkdir(parents=True, exist_ok=True)
+        _write_marker(done, want)
     build_features(str(work), str(work), list(series), start, end, workers=workers)
 
 
@@ -167,8 +218,8 @@ def main():
     args = ap.parse_args()
     ours, theirs, work, out = (p.expanduser() for p in (args.ours, args.theirs, args.work, args.out))
     for name, raw in (("ours", ours), ("theirs", theirs)):          # both there before hours of building
-        if not (raw / "depth").is_dir():
-            raise SystemExit(f"--{name} {raw} has no depth folder: converted or downloaded yet?")
+        if not has_book(raw):
+            raise SystemExit(f"--{name} {raw} has no recorded book (no depth files): converted or downloaded yet?")
     ticks = json.loads(args.ticks.read_text()) if args.ticks else ticks_from_exchanges(args.series)
     for name, raw in (("ours", ours), ("theirs", theirs)):
         print(f"building {name}", flush=True)

@@ -270,3 +270,50 @@ def test_r5_two_missed_settlements_fail():
         down = down.filter(~pl.col("exchange_ts").is_between(start + h * 3_600_000 - 120_000, start + h * 3_600_000 + 120_000))
     r = rules.r5_funding(f, down, both, start, end)
     assert r["values"]["settlements_missed"] == 2 and r["level"] == "fail"
+
+
+def test_r7_counts_the_same_matches_whichever_source_comes_first():
+    """CodeRabbit's probe: A at 0 and 2000 ms, B at 1800 and 3800 ms, all alike. Matching A's first
+    to the nearest B would leave one each way unmatched in one direction only; both directions get 2."""
+    both = set(range(M0, M0 + N))
+    t0 = M0 * 60_000
+
+    def liqs(times):
+        return pl.DataFrame({"exchange_ts": [t0 + t for t in times], "position": ["long"] * len(times),
+                             "price": [100.0] * len(times), "quantity": [1.0] * len(times)})
+    a, b = liqs([0, 2000]), liqs([1800, 3800])
+    assert rules._match_liqs(a, b, 2000) == rules._match_liqs(b, a, 2000) == 2
+    late, early = liqs([5000]), liqs([0, 4000])                              # the first B is too early for any A
+    assert rules._match_liqs(late, early, 2000) == rules._match_liqs(early, late, 2000) == 1
+    ab, ba = rules.r7_liquidations(a, b, both), rules.r7_liquidations(b, a, both)
+    assert ab["level"] == ba["level"] and ab["values"]["share_a_in_b_2s"] == ba["values"]["share_b_in_a_2s"] == 1.0
+
+
+
+def test_r7_matching_finds_the_most_matches_there_are():
+    """Against a brute force over every one-to-one pairing, on small random cases with near prices."""
+    import itertools
+    import random
+    rnd = random.Random(7)
+
+    def liqs(n):
+        return pl.DataFrame({"exchange_ts": [rnd.randrange(0, 6000) for _ in range(n)],
+                             "position": [rnd.choice(["long", "short"]) for _ in range(n)],
+                             "price": [rnd.choice([100.0, 100.0 * (1 + 5e-10), 101.0]) for _ in range(n)],
+                             "quantity": [1.0] * n})
+
+    def brute(a, b, w):
+        ra, rb = a.rows(named=True), b.rows(named=True)
+        def ok(x, y):
+            return (x["position"] == y["position"] and abs(x["exchange_ts"] - y["exchange_ts"]) <= w
+                    and abs(x["price"] - y["price"]) <= rules.SAME_REL * max(x["price"], y["price"]))
+        best = 0
+        for perm in itertools.permutations(range(len(rb)), min(len(ra), len(rb))):
+            best = max(best, sum(ok(ra[i], rb[k]) for i, k in enumerate(perm)))
+        if len(ra) > len(rb):
+            return max(best, brute(b, a, w))
+        return best
+    for _ in range(150):
+        a, b = liqs(rnd.randrange(0, 6)), liqs(rnd.randrange(0, 6))
+        assert rules._match_liqs(a, b, 2000) == rules._match_liqs(b, a, 2000) == brute(a, b, 2000)
+

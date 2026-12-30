@@ -204,27 +204,69 @@ def r6_open_interest(feats_a, feats_b, both) -> dict:
 # ── R7: liquidations ─────────────────────────────────────────────────────────────────────────────────
 
 def _match_liqs(a: pl.DataFrame, b: pl.DataFrame, within_ms: int) -> int:
-    """One-to-one matches: same position side, price and size, exchange times within within_ms;
-    each of A's, in time order, takes the nearest unused B."""
-    by = {}
-    for row in b.iter_rows(named=True):
-        by.setdefault(row["position"], []).append(row)
-    used, n = set(), 0
-    for row in a.sort("exchange_ts").iter_rows(named=True):
-        best = None
-        for i, o in enumerate(by.get(row["position"], ())):
-            if id(o) in used or abs(o["exchange_ts"] - row["exchange_ts"]) > within_ms:
+    """The largest number of one-to-one matches: same position side, price and size within SAME_REL
+    of the larger, exchange times within within_ms. A maximum matching (Hopcroft-Karp), so the count
+    is the same whichever source is A."""
+    import bisect
+    from collections import deque
+
+    def close(x, y):
+        return abs(x - y) <= SAME_REL * max(abs(x), abs(y))
+    ra = a.select("position", "price", "quantity", "exchange_ts").rows()
+    rb = sorted(b.select("exchange_ts", "position", "price", "quantity").rows())
+    tb = [r[0] for r in rb]
+    adj = []
+    for pos, price, qty, t in ra:
+        lo, hi = bisect.bisect_left(tb, t - within_ms), bisect.bisect_right(tb, t + within_ms)
+        adj.append([k for k in range(lo, hi)
+                    if rb[k][1] == pos and close(rb[k][2], price) and close(rb[k][3], qty)])
+    INF = float("inf")
+    match_a, match_b = [-1] * len(ra), [-1] * len(rb)
+    n = 0
+    while True:
+        dist, q = [INF] * len(ra), deque()
+        for u in range(len(ra)):
+            if match_a[u] == -1:
+                dist[u] = 0
+                q.append(u)
+        found = False
+        while q:
+            u = q.popleft()
+            for v in adj[u]:
+                w = match_b[v]
+                if w == -1:
+                    found = True
+                elif dist[w] == INF:
+                    dist[w] = dist[u] + 1
+                    q.append(w)
+        if not found:
+            return n
+        for root in range(len(ra)):                   # augment along shortest paths, without recursion
+            if match_a[root] != -1:
                 continue
-            if abs(o["price"] - row["price"]) > SAME_REL * max(abs(o["price"]), abs(row["price"])):
-                continue
-            if abs(o["quantity"] - row["quantity"]) > SAME_REL * max(abs(o["quantity"]), abs(row["quantity"])):
-                continue
-            if best is None or abs(o["exchange_ts"] - row["exchange_ts"]) < abs(best["exchange_ts"] - row["exchange_ts"]):
-                best = o
-        if best is not None:
-            used.add(id(best))
-            n += 1
-    return n
+            stack, it = [root], {root: iter(adj[root])}
+            path = []
+            while stack:
+                u = stack[-1]
+                for v in it[u]:
+                    w = match_b[v]
+                    if w == -1:
+                        path.append((u, v))
+                        for uu, vv in path:
+                            match_a[uu], match_b[vv] = vv, uu
+                        n += 1
+                        stack = []
+                        break
+                    if dist[w] == dist[u] + 1:
+                        path.append((u, v))
+                        stack.append(w)
+                        it[w] = iter(adj[w])
+                        break
+                else:
+                    dist[u] = INF                     # dead end for this phase
+                    stack.pop()
+                    if path:
+                        path.pop()
 
 
 def r7_liquidations(liq_a, liq_b, both) -> dict:

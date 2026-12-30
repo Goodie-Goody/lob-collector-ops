@@ -280,3 +280,20 @@ def test_the_converter_never_reads_more_than_an_hour_at_once(tmp_path, monkeypat
     monkeypatch.setattr(to_raw, "read_hours", lambda *a: asked.append(a[5] if len(a) > 5 else None) or real(*a))
     to_raw.convert(src, out, DAY, DAY, {"binance_futures": "binance_futures"})
     assert asked and None not in asked and sorted(set(asked)) == list(range(24))
+
+
+def test_an_hour_downloaded_later_gets_the_day_converted_again(tmp_path):
+    """Hour 01 was a 404 at first and the day was converted without it; once it arrives, the rerun
+    converts the day again. An older marker with no file list is taken as is."""
+    src, out = tmp_path / "chd", tmp_path / "raw"
+    v = {"binance_futures": "binance_futures"}
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT", _book_rows(3, 3, NS, "update", final=1000, prev=999))
+    to_raw.convert(src, out, DAY, DAY, v)
+    assert to_raw.convert(src, out, DAY, DAY, v)[0].get("skipped")
+    _hour(src, "binance_futures", "orderbook", "BTCUSDT",
+          _book_rows(3, 3, NS + 3_600 * 10**9, "update", final=2000, prev=1999), hour=1)
+    again = to_raw.convert(src, out, DAY, DAY, v)[0]
+    assert again.get("redone") and again["depth_out"] == 12
+    done = out / "_done" / "binance_futures" / "BTCUSDT" / f"{DAY}"
+    done.write_text("")                                                        # a marker from before
+    assert to_raw.convert(src, out, DAY, DAY, v)[0].get("skipped") and done.read_text()

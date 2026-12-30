@@ -34,14 +34,14 @@ def connections(ours: Path, start=START, end=END, venues=VENUES) -> list[dict]:
         if not frames:
             continue
         df = pl.concat(frames, how="diagonal_relaxed").sort("timestamp_ms")
-        last = None
+        last = {}                                   # per feed: Binance's main and aux are two connections
         for r in df.iter_rows(named=True):
-            kind = r["event"]
-            if kind == "connect" and last != "disconnect":
+            kind, feed = r["event"], r.get("feed") or ""
+            if kind == "connect" and last.get(feed) != "disconnect":
                 kind = "start (no disconnect before it)"
-            rows.append({"time": _utc(r["timestamp_ms"]), "venue": venue, "feed": r.get("feed") or "",
+            rows.append({"time": _utc(r["timestamp_ms"]), "venue": venue, "feed": feed,
                          "event": kind, "detail": (r.get("detail") or "")[:120]})
-            last = r["event"]
+            last[feed] = r["event"]
     return sorted(rows, key=lambda r: (r["time"], r["venue"]))
 
 
@@ -54,12 +54,18 @@ def outages(ours: Path, start=START, end=END, venues=VENUES, assets=ASSETS) -> l
             rows.append({"day": str(d), "series": "(no coverage report)", "outages": "", "outage_s": "",
                          "longest_outage_s": "", "available_pct": ""})
             continue
+        seen = set()
         with open(p, newline="") as f:
             for r in csv.DictReader(f):
+                if r["series"] in want:
+                    seen.add(r["series"])
                 if r["series"] in want and r["outages"] not in ("", "0"):
                     rows.append({"day": str(d), "series": r["series"].removeprefix("depth/"), "outages": r["outages"],
                                  "outage_s": r["outage_s"], "longest_outage_s": r["longest_outage_s"],
                                  "available_pct": r["available_pct"]})
+        for missing in sorted(want - seen):        # the report leaves out a series with no rows that day
+            rows.append({"day": str(d), "series": missing.removeprefix("depth/") + " (not in the coverage report: no rows)",
+                         "outages": "", "outage_s": "", "longest_outage_s": "", "available_pct": ""})
     return rows
 
 
