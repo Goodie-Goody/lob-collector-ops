@@ -127,11 +127,14 @@ def build(raw: Path, work: Path, series=SERIES, start=START, end=END, workers: i
     its own process (numba inside), and each can take ~3 GB at its peak."""
     from crypto_lob_stream.export import run_export
     from crypto_lob_stream.features import build_features
+    if not (raw / "depth").is_dir() or not any((raw / "depth").rglob("*.parquet")):
+        raise SystemExit(f"{raw} has no recorded book (no depth files): converted or downloaded yet?")
     done = work / "_export_done.json"
     want = {"series": sorted(series), "start": str(start), "end": str(end)}
     if not done.exists() or json.loads(done.read_text()) != want:
         run_export(str(raw), str(work), list(series), start, end)
-        work.mkdir(parents=True, exist_ok=True)
+        if not any((work / "raw").rglob("*.parquet")):
+            raise SystemExit(f"exporting {raw} wrote nothing: not marking it done")
         done.write_text(json.dumps(want))
     build_features(str(work), str(work), list(series), start, end, workers=workers)
 
@@ -161,6 +164,9 @@ def main():
     ap.add_argument("--workers", type=int, default=2, help="series built at once (each up to ~3 GB of memory)")
     args = ap.parse_args()
     ours, theirs, work, out = (p.expanduser() for p in (args.ours, args.theirs, args.work, args.out))
+    for name, raw in (("ours", ours), ("theirs", theirs)):          # both there before hours of building
+        if not (raw / "depth").is_dir():
+            raise SystemExit(f"--{name} {raw} has no depth folder: converted or downloaded yet?")
     ticks = json.loads(args.ticks.read_text()) if args.ticks else ticks_from_exchanges(args.series)
     for name, raw in (("ours", ours), ("theirs", theirs)):
         print(f"building {name}", flush=True)

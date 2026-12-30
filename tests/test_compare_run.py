@@ -211,8 +211,48 @@ def test_a_finished_export_is_not_run_again(tmp_path, monkeypatch):
     runs, feats = [], []
     monkeypatch.setattr(ex, "run_export", lambda *a, **kw: runs.append(a))
     monkeypatch.setattr(ft, "build_features", lambda *a, **kw: feats.append(kw))
+    f = tmp_path / "raw" / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"x")
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, *a, **kw: runs.append(a) or _exported(work))
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, workers=3)
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, workers=3)
     assert len(runs) == 1 and len(feats) == 2 and feats[0]["workers"] == 3   # features skip their own finished months
     run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD", "kraken.ETHUSD"], DAY, DAY)
     assert len(runs) == 2                                         # another set of series: exported again
+
+
+
+def _exported(work):
+    p = Path(work) / "raw" / "kraken" / "orderbook" / "BTCUSD" / str(DAY) / "00.parquet"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"x")
+
+
+def test_a_source_with_no_book_is_refused_before_anything_is_built(tmp_path, monkeypatch):
+    import crypto_lob_stream.export as ex
+    runs = []
+    monkeypatch.setattr(ex, "run_export", lambda *a, **kw: runs.append(a))
+    with pytest.raises(SystemExit, match="no recorded book"):
+        run.build(tmp_path / "nothing", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert not runs
+
+
+def test_an_export_that_wrote_nothing_is_not_marked_done(tmp_path, monkeypatch):
+    import crypto_lob_stream.export as ex
+    f = tmp_path / "raw" / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"x")
+    monkeypatch.setattr(ex, "run_export", lambda *a, **kw: None)
+    with pytest.raises(SystemExit, match="wrote nothing"):
+        run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY)
+    assert not (tmp_path / "work" / "_export_done.json").exists()
+
+
+def test_the_run_stops_at_once_if_a_source_is_missing(tmp_path, monkeypatch):
+    (tmp_path / "ours" / "depth").mkdir(parents=True)
+    monkeypatch.setattr(run, "ticks_from_exchanges", lambda *a: pytest.fail("got as far as the tick sizes"))
+    monkeypatch.setattr("sys.argv", ["run.py", "--ours", str(tmp_path / "ours"), "--theirs", str(tmp_path / "theirs"),
+                                     "--work", str(tmp_path / "w"), "--out", str(tmp_path / "o")])
+    with pytest.raises(SystemExit, match="--theirs"):
+        run.main()
