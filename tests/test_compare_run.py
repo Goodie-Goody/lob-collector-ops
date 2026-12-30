@@ -256,3 +256,17 @@ def test_the_run_stops_at_once_if_a_source_is_missing(tmp_path, monkeypatch):
                                      "--work", str(tmp_path / "w"), "--out", str(tmp_path / "o")])
     with pytest.raises(SystemExit, match="--theirs"):
         run.main()
+
+
+
+def test_the_export_runs_as_many_series_at_once_as_asked(tmp_path, monkeypatch):
+    import crypto_lob_stream.export as ex
+    import crypto_lob_stream.features as ft
+    f = tmp_path / "raw" / "depth" / "kraken" / "BTC" / "USD" / f"{DAY}.parquet"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"x")
+    seen = []
+    monkeypatch.setattr(ex, "run_export", lambda raw, work, *a, **kw: seen.append(kw.get("workers")) or _exported(work))
+    monkeypatch.setattr(ft, "build_features", lambda *a, **kw: None)
+    run.build(tmp_path / "raw", tmp_path / "work", ["kraken.BTCUSD"], DAY, DAY, export_workers=1)
+    assert seen == [1]
