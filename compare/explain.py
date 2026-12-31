@@ -11,24 +11,30 @@ Then, under "added after the results", checks that were not in the rules (31 Dec
 the verdicts without changing them:
 
 * R5 counting only payments where both sources have a rate in the minute before;
-* with --referee, the rate the exchange says it paid at each payment, from its public funding history,
-  and which source's rate in force matches it;
+* with --referee, the rate the exchange says it paid at each payment, from its public funding history:
+  how far each source's rate in force is from it, and at payments where the sources differ, which is
+  closer (the rate streamed before a payment is the exchange's running estimate, so neither need equal
+  the rate paid);
 * how often each book reaches 2 bps (qc_book_depth_2bps_coverage), and how well order-flow imbalance
   from the best 1, 5 and 10 levels agrees, which both books cover whatever their depth;
-* with --ours, on Kraken, how many of our recorded messages the replay could have read as one (rows of
-  one side, ids and receive time with a price twice: two messages, issue #59), and how many minutes
-  whose spread differs come within a minute after one.
+* with --ours, the minute boundary: how many of the minutes whose depth (R1) or spread (R4) differs had
+  a book update in the last 25 or 100 ms before the minute ended, by the exchange's time, against the
+  other minutes. Minutes are cut by each recorder's receive time, so an update that close to the end
+  can fall in one minute for one recorder and in the next for the other.
 """
 import argparse
 import json
+import os
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-import polars as pl
+os.environ.setdefault("POLARS_MAX_THREADS", "4")      # more stalled on reading a big day (31 Dec 2026)
+import polars as pl  # noqa: E402
 
-import rules
-from run import END, PERPS, SERIES, START, read_feats, read_perp
+import rules  # noqa: E402
+from fetch_ours import VENUES  # noqa: E402
+from run import END, PERPS, SERIES, START, days, read_feats, read_perp  # noqa: E402
 
 
 def utc(minute: int) -> str:
@@ -72,22 +78,29 @@ def paid_rates(series: str, lo_ms: int, hi_ms: int) -> dict:
     return {int(r["fundingRateTimestamp"]) // 1000 * 1000: float(r["fundingRate"]) for r in rows}
 
 
-def merged_kraken_messages(ours: Path, series: str):
-    """Minutes (as minute numbers) with a run of rows the replay reads as one message, though a price
-    appears twice in it: two messages of one side, with the same ids and receive time (#59). The
-    runs are cut as reconstruct() 0.14.1 cuts them: on a change of ids or receive time, or a bid after
-    an ask."""
-    _, pair = series.split(".")
-    folder = ours / "depth" / "kraken" / pair[:-3] / pair[-3:]
+def near_minute_end(ours: Path, series: str, ms: int) -> set:
+    """Minutes (minute numbers, by the exchange's time) with a book update in their last `ms` ms,
+    from our recording's depth files, read a day and one column at a time."""
+    venue, asset = series.split(".")
+    base = asset[: -len("USDT")] if asset.endswith("USDT") else asset[:-3]
+    folder = ours / "depth" / venue / VENUES[venue][0](base)
     out = set()
-    for f in sorted(folder.glob("*.parquet")):
-        d = pl.read_parquet(f, columns=["timestamp_ms", "side", "price", "first_update_id", "last_update_id"])
-        key = pl.struct("first_update_id", "last_update_id", "timestamp_ms")
-        start = (key != key.shift(1)).fill_null(True) | ((pl.col("side") == "bid") & (pl.col("side").shift(1) == "ask"))
-        d = d.with_columns(start.cum_sum().alias("_g"))
-        twice = d.group_by("_g", "side", "price").agg(pl.len().alias("n"), pl.col("timestamp_ms").first()).filter(pl.col("n") > 1)
-        out |= set((twice["timestamp_ms"] // 60_000).to_list())
+    for d in days(START, END):
+        f = folder / f"{d}.parquet"
+        if f.exists():
+            t = pl.read_parquet(f, columns=["exchange_ts"]).drop_nulls()
+            out |= set(t.filter(pl.col("exchange_ts") % 60_000 >= 60_000 - ms)
+                       .select(pl.col("exchange_ts") // 60_000)["exchange_ts"].to_list())
     return out
+
+
+def boundary(label: str, differs: set, others: set, near: set, ms: int):
+    if not differs:
+        print(f"  {label}: no minutes differ"); return
+    a = len(differs & near) / len(differs)
+    b = len(others & near) / len(others) if others else float("nan")
+    print(f"  {label}: update in the last {ms} ms in {a:.0%} of the {len(differs)} minutes that differ, "
+          f"{b:.0%} of the {len(others)} others")
 
 
 def explain(work: Path, series: str, referee: bool = False, ours: Path | None = None):
@@ -121,14 +134,15 @@ def explain(work: Path, series: str, referee: bool = False, ours: Path | None = 
                 pair = rules._pair(fa, fb, col, both)
                 rho = rules._spearman(pair, col, f"{col}_b")
                 print(f"  {col}: spearman {rho:.4f} over {pair.height} minutes" if rho is not None else f"  {col}: too few minutes")
-        if ours is not None and series.startswith("kraken."):
-            merged = merged_kraken_messages(ours, series)
-            wide = set(s.filter((pl.col("book_spread_bps_last") * pl.col("mid_last")
-                                 - pl.col("book_spread_bps_last_b") * pl.col("mid_last_b")).abs()
-                                / pl.col("mid_last") > 1e-9)["minute"].to_list())
-            near = {m for m in wide if m in merged or m - 1 in merged}
-            print(f"  Kraken: minutes with two messages read as one (#59): {len(merged)}; of the {len(wide)} minutes "
-                  f"whose spread differs, {len(near)} come within a minute after one")
+        if ours is not None:
+            spread_wide = set(s.filter((pl.col("book_spread_bps_last") * pl.col("mid_last")
+                                        - pl.col("book_spread_bps_last_b") * pl.col("mid_last_b")).abs()
+                                       / pl.col("mid_last") > 1e-9)["minute"].to_list())
+            depth_far = set(far["minute"].to_list())
+            for ms in (25, 100):
+                near = near_minute_end(ours, series, ms)
+                boundary("R4 spread", spread_wide, set(s["minute"].to_list()) - spread_wide, near, ms)
+                boundary("R1 depth", depth_far, set(d["minute"].to_list()) - depth_far, near, ms)
     if series.split(".")[0] not in PERPS:
         extra()
         return
@@ -166,10 +180,16 @@ def explain(work: Path, series: str, referee: bool = False, ours: Path | None = 
             print(f"  referee: could not read the exchange's funding history ({type(e).__name__})")
             return
         for who, mine in (("ours", sa), ("theirs", sb)):
-            have = [t for t in mine if t in paid and mine[t] is not None]
-            right = [t for t in have if abs(mine[t] - paid[t]) <= rules.RATE_TOL]
-            print(f"  referee, {who}: rate in force equals the rate paid at {len(right)} of {len(have)} payments it has"
-                  + ("" if len(right) == len(have) else ", not at " + ", ".join(utc(t // 60_000) for t in have if t not in right)))
+            off = sorted(abs(mine[t] - paid[t]) for t in mine if t in paid and mine[t] is not None)
+            if off:
+                print(f"  referee, {who}: {len(off)} payments; rate in force off the rate paid by a median "
+                      f"{off[len(off) // 2]:.1e}, at most {off[-1]:.1e}")
+        split = [t for t in sa if t in paid and sa[t] is not None and sb[t] is not None
+                 and abs(sa[t] - sb[t]) > rules.RATE_TOL]
+        ours_closer = sum(abs(sa[t] - paid[t]) < abs(sb[t] - paid[t]) for t in split)
+        theirs_closer = sum(abs(sb[t] - paid[t]) < abs(sa[t] - paid[t]) for t in split)
+        print(f"  referee: payments where the sources differ: {len(split)}; ours closer to the rate paid at "
+              f"{ours_closer}, theirs at {theirs_closer}")
 
 
 def main():

@@ -57,20 +57,30 @@ def test_the_checks_after_the_results_are_marked_and_say_who_matches_the_exchang
     assert out.index("R5 payment") < after                    # the rules' own output comes first
     assert "2-bp band reached (theirs): mean 0.941 of each minute; minutes below 0.5: 10" in out[after:]
     assert "ofi_book_l1_quote: spearman 1.0000 over 170 minutes" in out[after:]
-    assert "referee, ours: rate in force equals the rate paid at 1 of 1 payments it has" in out[after:]
-    assert "referee, theirs: rate in force equals the rate paid at 0 of 1 payments it has, not at 18 Dec 08:00" in out[after:]
+    assert "referee, ours: 1 payments; rate in force off the rate paid by a median 0.0e+00" in out[after:]
+    assert "referee, theirs: 1 payments; rate in force off the rate paid by a median 5.0e-05" in out[after:]
+    assert "payments where the sources differ: 1; ours closer to the rate paid at 1, theirs at 0" in out[after:]
     assert "R5 on payments whose minute before is known in both:" in out[after:]
 
 
-def test_two_kraken_messages_read_as_one_are_found(tmp_path):
-    """Same side, ids and receive time, with a price twice: two messages. A bid after an ask starts
-    a new one, as the replay cuts, so that is not counted."""
+
+def test_the_minute_boundary_check_counts_updates_near_each_minute_end(tmp_path, monkeypatch, capsys):
+    """Minutes are cut by receive time, so an update just before a minute ends can fall in different
+    minutes for the two recorders. The check reads our depth by the exchange's time."""
     folder = tmp_path / "depth" / "kraken" / "BTC" / "USD"
     folder.mkdir(parents=True)
-    t = LO + 5 * 60_000
-    row = {"timestamp_ms": t, "first_update_id": 9, "last_update_id": 9}
-    pl.DataFrame([{**row, "side": "bid", "price": 1.0}, {**row, "side": "bid", "price": 1.0},      # merged
-                  {**row, "side": "ask", "price": 2.0}, {**row, "side": "bid", "price": 3.0},
-                  {**row, "timestamp_ms": t + 60_000, "side": "ask", "price": 2.0},
-                  {**row, "timestamp_ms": t + 60_000, "side": "bid", "price": 2.0}]).write_parquet(folder / "2026-12-18.parquet")
-    assert explain.merged_kraken_messages(tmp_path, "kraken.BTCUSD") == {t // 60_000}
+    m = LO // 60_000
+    ts = [(m + 3) * 60_000 - 10, (m + 3) * 60_000 - 80, (m + 7) * 60_000 - 50, (m + 9) * 60_000 + 100]
+    pl.DataFrame({"exchange_ts": ts}).write_parquet(folder / "2026-12-18.parquet")
+    assert explain.near_minute_end(tmp_path, "kraken.BTCUSD", 25) == {m + 2}
+    assert explain.near_minute_end(tmp_path, "kraken.BTCUSD", 100) == {m + 2, m + 6}
+    explain.boundary("R4 spread", {m + 2, m + 6}, {m + 1, m + 4}, {m + 2, m + 6, m + 4}, 100)
+    assert "update in the last 100 ms in 100% of the 2 minutes that differ, 50% of the 2 others" in capsys.readouterr().out
+
+
+def test_the_bybit_folder_is_found_too(tmp_path):
+    folder = tmp_path / "depth" / "bybit_linear" / "BTCUSDT"
+    folder.mkdir(parents=True)
+    m = LO // 60_000
+    pl.DataFrame({"exchange_ts": [(m + 1) * 60_000 - 5]}).write_parquet(folder / "2026-12-18.parquet")
+    assert explain.near_minute_end(tmp_path, "bybit_linear.BTCUSDT", 25) == {m}
