@@ -84,3 +84,14 @@ def test_the_bybit_folder_is_found_too(tmp_path):
     m = LO // 60_000
     pl.DataFrame({"exchange_ts": [(m + 1) * 60_000 - 5]}).write_parquet(folder / "2026-12-18.parquet")
     assert explain.near_minute_end(tmp_path, "bybit_linear.BTCUSDT", 25) == {m}
+
+
+
+def test_it_says_in_which_direction_depth_differs(monkeypatch, capsys):
+    ours, theirs = _feats(100), _feats(100)
+    theirs = theirs.with_columns(pl.when(pl.int_range(pl.len()) < 30).then(20.0).otherwise(pl.col("book_depth_2bps_min"))
+                                 .alias("book_depth_2bps_min"))
+    monkeypatch.setattr(explain, "read_feats", lambda w, s: ours if w.name == "ours" else theirs)
+    explain.explain(Path("/work"), "kraken.BTCUSD")
+    assert "of the 30 minutes differing by over 5%, ours is lower in 100%; median ours/theirs over all 100 minutes 1.0000" \
+        in capsys.readouterr().out

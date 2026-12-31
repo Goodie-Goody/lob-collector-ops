@@ -17,6 +17,8 @@ the verdicts without changing them:
   the rate paid);
 * how often each book reaches 2 bps (qc_book_depth_2bps_coverage), and how well order-flow imbalance
   from the best 1, 5 and 10 levels agrees, which both books cover whatever their depth;
+* for R1, in which direction depth differs: a source that saw more brief dips would be lower in nearly
+  every minute that differs, a random disagreement in about half;
 * with --ours, the minute boundary: how many of the minutes whose depth (R1) or spread (R4) differs had
   a book update in the last 25 or 100 ms before the minute ended, by the exchange's time, against the
   other minutes. Minutes are cut by each recorder's receive time, so an update that close to the end
@@ -134,6 +136,11 @@ def explain(work: Path, series: str, referee: bool = False, ours: Path | None = 
                 pair = rules._pair(fa, fb, col, both)
                 rho = rules._spearman(pair, col, f"{col}_b")
                 print(f"  {col}: spearman {rho:.4f} over {pair.height} minutes" if rho is not None else f"  {col}: too few minutes")
+        if far.height:
+            lower = float((far["book_depth_2bps_min"] < far["book_depth_2bps_min_b"]).mean())
+            ratio = (d["book_depth_2bps_min"] / d["book_depth_2bps_min_b"]).median()
+            print(f"  R1 depth: of the {far.height} minutes differing by over 5%, ours is lower in {lower:.0%}; "
+                  f"median ours/theirs over all {d.height} minutes {ratio:.4f}")
         if ours is not None:
             spread_wide = set(s.filter((pl.col("book_spread_bps_last") * pl.col("mid_last")
                                         - pl.col("book_spread_bps_last_b") * pl.col("mid_last_b")).abs()
