@@ -16,7 +16,10 @@ LO = int(T.timestamp() * 1000)
 def _feats(n, known_from=0, depth_null=(), spread_wide=()):
     return pl.DataFrame([{"time": T + timedelta(minutes=i + 1), "qc_book_valid_frac": 1.0 if i >= known_from else 0.0,
                           "book_depth_2bps_min": None if i in depth_null else 10.0,
-                          "book_spread_bps_last": 2.0 if i in spread_wide else 1.0, "mid_last": 100.0}
+                          "book_spread_bps_last": 2.0 if i in spread_wide else 1.0, "mid_last": 100.0,
+                          "qc_book_depth_2bps_coverage": 0.0 if i in depth_null else 1.0,
+                          "ofi_book_l1_quote": float(i % 7), "ofi_book_l5_quote": float(i % 5),
+                          "ofi_book_l10_quote": float(i % 3)}
                          for i in range(n)])
 
 
@@ -38,3 +41,36 @@ def test_it_names_each_difference_and_no_recorded_value(monkeypatch, capsys):
     assert "1 near 1e-5" in out                                  # 1e-4 against 1.5e-4
     for value in ("0.0001", "0.00015", "0.0002", "100.0", "10.0"):
         assert value not in out                                  # no recorded value is printed
+
+
+def test_the_checks_after_the_results_are_marked_and_say_who_matches_the_exchange(monkeypatch, capsys):
+    ours, theirs = _feats(200), _feats(200, known_from=30, depth_null=range(50, 60))
+    pay = LO + 8 * 3_600_000
+    fund = {"ours": pl.DataFrame({"exchange_ts": [pay - 30_000], "funding_rate": [2e-4]}),
+            "theirs": pl.DataFrame({"exchange_ts": [pay - 30_000], "funding_rate": [2.5e-4]})}
+    monkeypatch.setattr(explain, "read_feats", lambda w, s: ours if w.name == "ours" else theirs)
+    monkeypatch.setattr(explain, "read_perp", lambda w, s, t: fund[w.name])
+    monkeypatch.setattr(explain, "paid_rates", lambda s, lo, hi: {pay: 2e-4})
+    explain.explain(Path("/work"), "bybit_linear.BTCUSDT", referee=True)
+    out = capsys.readouterr().out
+    after = out.index("added after the results")
+    assert out.index("R5 payment") < after                    # the rules' own output comes first
+    assert "2-bp band reached (theirs): mean 0.941 of each minute; minutes below 0.5: 10" in out[after:]
+    assert "ofi_book_l1_quote: spearman 1.0000 over 170 minutes" in out[after:]
+    assert "referee, ours: rate in force equals the rate paid at 1 of 1 payments it has" in out[after:]
+    assert "referee, theirs: rate in force equals the rate paid at 0 of 1 payments it has, not at 18 Dec 08:00" in out[after:]
+    assert "R5 on payments whose minute before is known in both:" in out[after:]
+
+
+def test_two_kraken_messages_read_as_one_are_found(tmp_path):
+    """Same side, ids and receive time, with a price twice: two messages. A bid after an ask starts
+    a new one, as the replay cuts, so that is not counted."""
+    folder = tmp_path / "depth" / "kraken" / "BTC" / "USD"
+    folder.mkdir(parents=True)
+    t = LO + 5 * 60_000
+    row = {"timestamp_ms": t, "first_update_id": 9, "last_update_id": 9}
+    pl.DataFrame([{**row, "side": "bid", "price": 1.0}, {**row, "side": "bid", "price": 1.0},      # merged
+                  {**row, "side": "ask", "price": 2.0}, {**row, "side": "bid", "price": 3.0},
+                  {**row, "timestamp_ms": t + 60_000, "side": "ask", "price": 2.0},
+                  {**row, "timestamp_ms": t + 60_000, "side": "bid", "price": 2.0}]).write_parquet(folder / "2026-12-18.parquet")
+    assert explain.merged_kraken_messages(tmp_path, "kraken.BTCUSD") == {t // 60_000}
