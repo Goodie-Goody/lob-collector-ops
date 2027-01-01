@@ -21,8 +21,9 @@ the verdicts without changing them:
   every minute that differs, a random disagreement in about half;
 * with --ours, the minute boundary: how many of the minutes whose depth (R1) or spread (R4) differs had
   a book update in the last 25 or 100 ms before the minute ended, by the exchange's time, against the
-  other minutes. Minutes are cut by each recorder's receive time, so an update that close to the end
-  can fall in one minute for one recorder and in the next for the other.
+  other minutes. (Written 31 Dec to test whether each recorder's receive time cut the minute. It
+  doesn't: the features place the book by the exchange's time. The Kraken result it found came from
+  to_raw.py taking CryptoHFTData's receive time for Kraken's, fixed 1 Jan 2027: SECOND_RECORDING.md.)
 """
 import argparse
 import json

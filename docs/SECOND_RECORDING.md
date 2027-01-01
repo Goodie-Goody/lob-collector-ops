@@ -239,7 +239,9 @@ ways; trade counts per minute (R3) and open interest (R6) passed "close" everywh
 (R3 "sound"); liquidations (R7) passed "close" on Bybit and "sound" on Binance, where only about a third
 match within 1 s but 99.65% or more within 2 s.
 
-No series agrees in full, and these verdicts stand. What follows explains them; it doesn't change them.
+No series agrees in full, and these verdicts stand as the result of the rules as run. What follows explains
+them; it doesn't change them. The Kraken verdicts came from a fault in our comparison code, not in either
+recording: see "Kraken: a fault in the comparison" (1 Jan 2027), with the re-run on corrected input.
 
 ## Why each rule failed (added after the results, 31 Dec 2026)
 
@@ -268,26 +270,20 @@ times and counts. Each explanation below says what shows it, and whether that pr
   theirs twice. That is what two readings of a changing estimate would give: R5 compares them at 1e-8,
   finer than either is from the rate paid. **Consistent with** that, not proof of it: the distance from the
   rate paid can't show that either estimate was recorded correctly at its time.
-* **Kraken, R4: the minute boundary.** A minute's features are cut by each recorder's own receive
-  time. CryptoHFTData receives the same Kraken trades a median of 7 to 12 ms after us (95th percentile
-  42 to 73 ms; trades matched by id, 19 Dec). So a book change in the last few milliseconds of a minute
-  falls in that minute for us and in the next for them, and the spread at the minute's end differs.
-  Over the 9 days, the minutes whose spread differs had a book update in the last 25 ms 99% (BTC), 99%
-  (ETH) and 94% (SOL) of the time, against 57%, 52% and 31% of the other minutes. **Shown**, not
-  proven: it is the expected effect, where expected. R3 counts trades by the exchange's time for this
-  reason (see "Rules"), and agrees.
-* **Kraken R1, Bybit ETH and SOL R1: not explained yet.** Not by timing: the minutes whose 2-bp depth
-  differs had a late book update no more often than other minutes (Kraken 59%, 58%, 37% against 58%,
-  55%, 32%), which fits R1 being the minute's lowest depth, set over the whole minute. Not by depth on
-  Kraken: both books hold 100 levels a side and span about 14 bps (BTC), far past 2 bps; nor on Bybit
-  ETH and SOL, where both books reach 2 bps in full. Nor by one source seeing more brief dips (their
-  Bybit book is pushed every 20 ms, ours every 100 ms): that source would be lower in nearly every
-  minute that differs, but ours is lower in 43% to 52% of them, and the median minute is the same in
-  both (ratio 1.0). The disagreement is even both ways, as on Binance (16% to 28% of minutes differ by
-  over 5%, half each way), where R1 passes "sound"; there is more of it. **Open**: it doesn't point to
-  a fault in either recording, but its cause isn't known. A minute's lowest depth is set by its
-  thinnest moment, so it may simply be a noisy measure for these books; the spot check, where it
-  agreed exactly, compared other markets.
+* **Kraken, R4 and R1: a fault in the comparison, not in either recording.** Found on 1 Jan 2027 and
+  set out in "Kraken: a fault in the comparison" below: their Kraken book was photographed on their
+  receive clock, ours on Kraken's. The explanation first written here (31 Dec), that minutes were cut by
+  each recorder's receive time, was wrong: the features place the book by the exchange's time of its
+  updates, so neither recorder's clock cuts the minute. Corrected and re-run, Kraken agrees closely.
+* **Bybit ETH and SOL R1: not explained yet.** Not by timing at the minute's end: the minutes whose
+  2-bp depth differs had a late book update no more often than other minutes. Not by depth: both books
+  reach 2 bps in full. Nor by one source seeing more brief dips: that source would be lower in nearly
+  every minute that differs, but ours is lower in 43% to 52% of them, and the median minute is the same
+  in both (ratio 1.0). One known difference remains untested as its cause: their 50-level book is pushed
+  every 20 ms, our 200-level one every 100 ms (Bybit's documentation), so at the moment a second's book
+  is taken ours can be up to 100 ms behind theirs. The disagreement is even both ways, as on Binance
+  (16% to 28% of minutes differ by over 5%, half each way), where R1 passes "sound". **Open**: it doesn't
+  point to a fault in either recording.
 * **Bybit BTC, R1, direction.** In the 1,740 minutes where their book reached 2 bps at all, ours is
   lower in 96% of those that differ (median ratio 0.90). That fits the shallow book: their depth is
   counted only in the seconds when 50 levels reach 2 bps, the seconds when the book is packed.
@@ -295,6 +291,46 @@ times and counts. Each explanation below says what shows it, and whether that pr
 The order-flow imbalance from the best 1, 5 and 10 levels, which both books hold whatever their
 depth, has a Spearman of 0.94 to 0.99 on Kraken and 0.90 to 0.98 on Bybit, against 0.87 to 0.98 on
 Binance, where nothing else differs.
+
+### Kraken: a fault in the comparison (found 1 Jan 2027)
+
+Written after the results, to explain them; the rules are unchanged.
+
+**The fault.** `compare/to_raw.py`, which turns CryptoHFTData's files into our recorder's layout, took the
+first filled of their `event_time`, `transaction_time` and `received_time` as the exchange's time. In their
+Kraken files `event_time` equals `received_time` in every row (checked on 19 Dec, 12:00 to 13:00, all three
+coins, with `compare/time_columns.py`); Kraken's own time is in `transaction_time`, a median 19 to 27 ms
+before it. The features place the book by the exchange's time of its updates, so their Kraken book was
+placed by their receive clock and ours by Kraken's: each second's book was taken at a different moment in
+each. Their Binance and Bybit files hold the exchange's time in `event_time`, and were converted right.
+
+**How it was found.** Matching the raw book rows of the two recordings (`compare/raw_diff.py`, 19 Dec)
+found almost none alike on (exchange time, side, price, size): 0.36% of ours on Kraken ETH, 2.7% even on
+Binance BTC, whose books agree. `compare/key_check.py` then matched on each part but one: without the
+exchange time, 77% of our Kraken ETH rows and 98.5% of our Binance BTC rows match, and their Kraken
+exchange time equals their receive time in all rows. On Binance, rows of the same message (the same
+update id) carry the same exchange time in 99.93% of cases: the two recordings' messages are split at
+different moments (2.8% of rows share an update id), which explains the low match there, not a time fault.
+
+**The fix and the re-run.** `to_raw.py` now passes over a time column that only copies `received_time`
+(tested). Their Kraken files were converted again into a new folder, and the comparison run on the three
+Kraken series with the same rules, the same package (0.14.1) and our recording unchanged; the 31 Dec inputs
+and results are kept as they were. What would disprove the fault as the cause was written down before the
+run: R1 and R4 not moving towards passing.
+
+| Series | Verdict (31 Dec, fault) | Verdict (1 Jan, corrected) | R1 Spearman | R4 same spread |
+|---|---|---|---|---|
+| Kraken BTC | partly | agrees closely | 0.99976 | 99.93% of minutes |
+| Kraken ETH | partly | agrees closely | 0.99971 | 99.90% |
+| Kraken SOL | partly | agrees closely | 0.99906 | 99.98% |
+
+Every measured value is in [second_recording/results-kraken-2027-01-01.md](second_recording/results-kraken-2027-01-01.md).
+Trades (R2) match at 99.98% or more both ways. **Proven**: the Kraken disagreement was the comparison's
+fault, and the two Kraken recordings agree closely.
+
+Some differences are known to remain, too small to move the rules: CryptoHFTData records Kraken 1,000
+levels a side, we record 100, so a level that moves back into our best 100 is sent to us again and not to
+them (77%, not all, of our rows match theirs without the time).
 
 ### What this does and doesn't show
 
@@ -315,13 +351,15 @@ the deepest level can be dropped. It has its own issue.
 > **Second recording (18 to 27 Dec 2026).** Our Binance and Bybit perpetual and Kraken recordings were
 > compared with CryptoHFTData's, by rules fixed before either was downloaded
 > ([pass rules and results](https://github.com/Goodie-Goody/lob-collector-ops/blob/main/docs/SECOND_RECORDING.md)).
-> All nine series agree only partly. On Binance and Kraken, trades match one for one at 99.7% or more;
+> Kraken agrees closely on every rule (BTC, ETH and SOL). Binance and Bybit agree partly. The first run
+> reported Kraken as agreeing partly too; that came from a fault in our comparison code, which placed
+> CryptoHFTData's Kraken book by their receive time instead of Kraken's, found and fixed on 1 January 2027
+> and the run repeated under the same rules. On Binance and Kraken, trades match one for one at 99.7% or more;
 > on Bybit they can't be matched one by one, as CryptoHFTData doesn't keep Bybit's trade ids. Trade
 > counts, open interest and liquidations agree within the rules. Most of the rules that failed are explained:
 > an 11-hour outage in CryptoHFTData's Binance data (both missed funding payments fall in it), their
-> 50-level Bybit book being too shallow for 2-bp depth on BTC, funding rates compared more finely than
-> the exchange's own estimate, and, for Kraken's spread, minute boundaries cut by each recorder's
-> receive time (they receive Kraken about 10 ms after us). The minute's lowest 2-bp depth differs more
-> than the rules allow on Kraken and on Bybit ETH and SOL, evenly in both directions; its cause isn't
-> known yet. None of this points to missing or wrong data in ours. Coinbase and OKX perpetuals are
-> compared with Tardis.dev's data from 1 January 2027.
+> 50-level Bybit book being too shallow for 2-bp depth on BTC, and funding rates compared more finely
+> than the exchange's own estimate. The minute's lowest 2-bp depth differs more than the rules allow on
+> Bybit ETH and SOL, evenly in both directions; its cause isn't known yet (their Bybit book is pushed
+> every 20 ms, ours every 100 ms, one untested candidate). None of this points to missing or wrong data
+> in ours. Coinbase and OKX perpetuals are compared with Tardis.dev's data from 1 January 2027.
