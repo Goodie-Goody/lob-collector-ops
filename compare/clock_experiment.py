@@ -1,19 +1,23 @@
-"""Experiment (added after the results, 1 Jan 2027): is each recorder's own clock why R1 and R4 differ?
+"""Experiment (added after the results, 1 Jan 2027): how much does the clock a book is placed by move R1 and R4?
 
-The features photograph each book once a second, using the messages received before that instant by the
-recorder's own clock, and a minute's lowest depth (R1) is the smallest of its 60 photos, its spread at the
-end (R4) the last. CryptoHFTData receives the same messages some milliseconds after us, so each of their
-photos shows the book a little earlier, by the exchange's time, than ours.
+The features photograph each book once a second, and a minute's lowest depth (R1) is the smallest of its
+60 photos, its spread at the end (R4) the last. Export places a book update by the exchange's time
+(exchange_ts) where it has one, and a snapshot by its receive time. This rebuilds one day of both
+recordings twice, from the same copied files:
 
-This rebuilds one day of both recordings twice, from the same copied files:
+  receive   every update placed by its recorder's receive time (exchange_ts set to timestamp_ms);
+            snapshots as recorded
+  exchange  updates as recorded (so placed by the exchange's time), and each snapshot moved back by its
+            recording's median delay that day (receive time minus exchange time of the day's updates)
 
-  receive   as recorded: the control, so only the clock differs between the two builds
-  exchange  every book update's time set to the exchange's (exchange_ts), and each snapshot moved back by
-            its recording's median delay (receive time minus exchange time of that day's updates)
+and prints R1 and R4 for that day from each build. Receive times, and so the order rows are read in,
+are the same in both builds: only the clock the book is placed by differs. Trades are copied unchanged
+(R3 already counts them by the exchange's time).
 
-and prints R1 and R4 for that day from each build. If the clocks are the reason, R1 and R4 agree (almost)
-exactly in the exchange build; whatever disagreement is left there is a difference in the books
-themselves. Trades are copied unchanged (R3 already counts them by the exchange's time).
+As first written (31 Dec) the receive build was a byte copy: as export places updates by exchange_ts
+anyway, both builds placed them by the exchange's time, and their equal R1 and R4 said nothing about the
+clock (CodeRabbit on #61, 1 Jan 2027). The Kraken disagreement turned out to be to_raw.py taking
+CryptoHFTData's receive time for Kraken's own (SECOND_RECORDING.md).
 
     cd compare
     python clock_experiment.py --ours ~/second-recording/ours --theirs ~/second-recording/theirs-raw \\
@@ -44,11 +48,20 @@ def folder(series: str) -> str:
     return f"{venue}/{VENUES[venue][0](base)}"
 
 
+def file_day(p: Path) -> date:
+    """The day a file's rows are from. Converted files are named by the end of their hour
+    (to_raw.hour_file), so the one named midnight holds the last hour of the day before."""
+    stem = p.stem
+    d = date.fromisoformat(stem[:10])
+    return d - timedelta(days=1) if stem[10:] == "-000000" else d
+
+
 def files(root: Path, table: str, series: str, days: list[date]) -> list[Path]:
-    """Files of one table and series for the days: our recording has one per day, the converted
-    CryptoHFTData files several, named by time."""
+    """Files of one table and series holding the days' rows: our recording has one per day, the
+    converted CryptoHFTData files one an hour, named by the hour's end."""
     d = root / table / folder(series)
-    return sorted(p for day in days for p in d.glob(f"{day}*.parquet"))
+    found = {p for day in days for nearby in (day, day + timedelta(days=1)) for p in d.glob(f"{nearby}*.parquet")}
+    return sorted(p for p in found if file_day(p) in days)
 
 
 def median_lag_ms(depth_files: list[Path]) -> int:
@@ -66,27 +79,26 @@ def median_lag_ms(depth_files: list[Path]) -> int:
 
 
 def copy(src: Path, dst: Path, series: list[str], days: list[date], clock: str) -> dict:
-    """The day's files of each series, as recorded or on the exchange's clock; {series: delay used}."""
+    """The days' files of each series, with book updates placed by the receive clock, or snapshots
+    moved to the exchange's; {series: {day: snapshot delay used}}."""
+    import shutil
     lags = {}
     for s in series:
-        depth = files(src, "depth", s, days)
-        if not depth:
+        if not files(src, "depth", s, days):
             raise SystemExit(f"no depth files for {s} on {days} under {src}")
-        lag = median_lag_ms(depth) if clock == "exchange" else 0
-        lags[s] = lag
+        lags[s] = {d: (median_lag_ms(files(src, "depth", s, [d])) if clock == "exchange" else 0) for d in days}
         for table in TABLES:
             for f in files(src, table, s, days):
                 out = dst / f.relative_to(src)
                 out.parent.mkdir(parents=True, exist_ok=True)
-                if clock == "receive":
-                    import shutil
+                df = pl.scan_parquet(f)                  # streamed, a chunk at a time, in file order
+                if clock == "receive" and table == "depth":
+                    df = df.with_columns(pl.col("timestamp_ms").alias("exchange_ts"))
+                elif clock == "exchange" and table == "snapshots":
+                    df = df.with_columns(pl.col("timestamp_ms") - lags[s][file_day(f)])
+                else:
                     shutil.copyfile(f, out)              # as recorded: byte for byte
                     continue
-                df = pl.scan_parquet(f)                  # streamed, a chunk at a time, in file order
-                if table == "depth":
-                    df = df.with_columns(pl.coalesce("exchange_ts", "timestamp_ms").alias("timestamp_ms"))
-                elif table == "snapshots":
-                    df = df.with_columns(pl.col("timestamp_ms") - lag)
                 df.sink_parquet(out, maintain_order=True)
         print(f"  copied {s} ({clock} clock)", flush=True)
     return lags
@@ -124,7 +136,8 @@ def main():
             print(f"{clock} clock, {who}: copying", flush=True)
             lags = copy(src, raw, args.series, days, clock)
             if clock == "exchange":
-                print(f"{who}: median delay moved off each snapshot, ms: {lags}", flush=True)
+                shown = {k: {str(d): v for d, v in by_day.items()} for k, by_day in lags.items()}
+                print(f"{who}: median delay moved off each snapshot, by day, ms: {shown}", flush=True)
             print(f"{clock} clock, {who}: building", flush=True)
             build(raw, work, args.series, days[0], day, workers=args.workers, export_workers=1,
                   recordings=(args.ours.expanduser(), args.theirs.expanduser()))

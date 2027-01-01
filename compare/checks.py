@@ -44,6 +44,9 @@ def messages(rows: pl.DataFrame) -> pl.DataFrame:
 
 def cadence(rows: pl.DataFrame) -> dict:
     m = messages(rows)
+    if m.height < 2:                          # an hour with no book, or one message: nothing to time
+        return {"messages": m.height, "per_second": None, "rows_median": None, "rows_p95": None,
+                "ms_between_median": None}
     seconds = max((m["exchange_ts"].max() - m["exchange_ts"].min()) / 1000, 1)
     gaps = m["exchange_ts"].diff().drop_nulls()
     return {"messages": m.height, "per_second": m.height / seconds,
@@ -91,12 +94,15 @@ def main():
             rows = hour_rows(root, s, args.day, args.hour)
             if args.check == "cadence":
                 c = cadence(rows)
+                if c["per_second"] is None:
+                    print(f"  {name}: {c['messages']} messages in the hour: too few to time")
+                    continue
                 print(f"  {name}: {c['messages']} messages, {c['per_second']:.1f} a second, median "
                       f"{c['ms_between_median']} ms apart; rows a message: median {c['rows_median']}, p95 {c['rows_p95']}")
             else:
                 c = chain(rows)
-                print(f"  {name}: {c['messages']} messages, {c['linked']} link to the one before "
-                      f"({c['share']:.4%})")
+                share = "none to link" if c["share"] is None else f"{c['share']:.4%}"
+                print(f"  {name}: {c['messages']} messages, {c['linked']} link to the one before ({share})")
 
 
 if __name__ == "__main__":

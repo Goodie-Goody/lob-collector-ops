@@ -177,6 +177,11 @@ def explain(work: Path, series: str, referee: bool = False, ours: Path | None = 
     lo = int(datetime(START.year, START.month, START.day, tzinfo=timezone.utc).timestamp() * 1000)
     hi = int(datetime(END.year, END.month, END.day, tzinfo=timezone.utc).timestamp() * 1000) + 86_400_000
     ua, ub = read_perp(work / "ours", series, "funding"), read_perp(work / "theirs", series, "funding")
+    missing = [who for who, f in (("ours", ua), ("theirs", ub)) if not f.height or "funding_rate" not in f.columns]
+    if missing:                                   # as R5 does: skipped, and the book checks still run
+        print(f"  R5 not checked: no funding data in {' or '.join(missing)}")
+        extra()
+        return
     sa, sb = rules.settlements(ua, lo, hi), rules.settlements(ub, lo, hi)
     for t in sa:
         why = ("neither has a rate in the minute before" if sa[t] is None and sb[t] is None else

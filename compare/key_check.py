@@ -77,6 +77,10 @@ def report(ours: Path, theirs: Path, series: str, day: date, hour: int):
     a, b = hour_rows(ours, series, day, hour), hour_rows(theirs, series, day, hour)
     print(f"## {series} {day} {hour:02d}:00-{hour + 1:02d}:00 (by exchange time)")
     print(f"  rows: ours {a.height}, theirs {b.height}")
+    if not a.height or not b.height:                # an hour missing from one: nothing to match
+        print("  not checked: " + " and ".join(w for w, d in (("ours", a), ("theirs", b)) if not d.height)
+              + " has no book rows in this hour")
+        return
     full = matched(a, b, PARTS)
     print(f"  match on the whole key: {full} ({full / max(a.height, 1):.2%} of ours)")
     for left_out in PARTS:

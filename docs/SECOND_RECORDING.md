@@ -356,10 +356,11 @@ the deepest level can be dropped. It has its own issue.
 > CryptoHFTData's Kraken book by their receive time instead of Kraken's, found and fixed on 1 January 2027
 > and the run repeated under the same rules. On Binance and Kraken, trades match one for one at 99.7% or more;
 > on Bybit they can't be matched one by one, as CryptoHFTData doesn't keep Bybit's trade ids. Trade
-> counts, open interest and liquidations agree within the rules. Most of the rules that failed are explained:
-> an 11-hour outage in CryptoHFTData's Binance data (both missed funding payments fall in it), their
-> 50-level Bybit book being too shallow for 2-bp depth on BTC, and funding rates compared more finely
-> than the exchange's own estimate. The minute's lowest 2-bp depth differs more than the rules allow on
-> Bybit ETH and SOL, evenly in both directions; its cause isn't known yet (their Bybit book is pushed
-> every 20 ms, ours every 100 ms, one untested candidate). None of this points to missing or wrong data
-> in ours. Coinbase and OKX perpetuals are compared with Tardis.dev's data from 1 January 2027.
+> counts, open interest and liquidations agree within the rules. Two of the rules that failed are
+> explained: an 11-hour outage in CryptoHFTData's Binance data (both missed funding payments fall in it),
+> and their 50-level Bybit book being too shallow for 2-bp depth on BTC. Bybit's funding rates differ by
+> less than either is from the rate paid, which is consistent with two readings of the exchange's moving
+> estimate but doesn't show which, if either, was right when it was recorded. The minute's lowest 2-bp
+> depth differs more than the rules allow on Bybit ETH and SOL, evenly in both directions; its cause
+> isn't known yet (their Bybit book is pushed every 20 ms, ours every 100 ms, one untested candidate).
+> None of this points to missing or wrong data in ours. Coinbase and OKX perpetuals are compared with Tardis.dev's data from 1 January 2027.

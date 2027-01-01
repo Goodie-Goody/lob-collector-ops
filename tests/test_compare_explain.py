@@ -136,3 +136,15 @@ def test_differences_outside_the_exchange_history_are_not_reported_as_none(monke
     out = _referee(monkeypatch, capsys, fund, {})
     assert "the sources differ at 1 payments, none in the exchange's history: not checked" in out
     assert "referee, ours: no payment of it is in the exchange's history: not checked" in out
+
+
+def test_a_source_without_funding_data_skips_r5_and_the_rest_still_runs(monkeypatch, capsys):
+    ours, theirs = _feats(200), _feats(200, depth_null=range(50, 60))
+    fund = {"ours": pl.DataFrame({"exchange_ts": [LO + 1], "funding_rate": [1e-4]}), "theirs": pl.DataFrame()}
+    monkeypatch.setattr(explain, "read_feats", lambda w, s: ours if w.name == "ours" else theirs)
+    monkeypatch.setattr(explain, "read_perp", lambda w, s, t: fund[w.name])
+    explain.explain(Path("/work"), "binance_futures.BTCUSDT")
+    out = capsys.readouterr().out
+    assert "R5 not checked: no funding data in theirs" in out
+    assert "R1 depth: missing in theirs only: 10 minutes" in out
+    assert "added after the results" in out                      # the later checks still ran

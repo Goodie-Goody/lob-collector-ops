@@ -43,3 +43,22 @@ def test_trades_match_on_time_price_size_and_side_with_repeats():
     other = pl.concat([t.head(3), t.tail(1).with_columns(pl.lit(False).alias("is_buyer_maker"))])
     c = checks.trades_match(t, other)
     assert c["both"] == 3 and c["share_ours"] == 0.75               # the last trade, the other side: not matched
+
+
+def test_an_hour_with_no_book_is_reported_not_a_crash(monkeypatch, capsys):
+    empty = pl.DataFrame(schema={"exchange_ts": pl.Int64, "side": pl.String,
+                                                          "price": pl.Float64, "quantity": pl.Float64,
+                                                          "timestamp_ms": pl.Int64, "first_update_id": pl.Int64,
+                                                          "last_update_id": pl.Int64})
+    assert checks.cadence(empty)["per_second"] is None
+    assert checks.chain(_depth([10]))["share"] is None
+    monkeypatch.setattr(checks, "hour_rows", lambda root, s, day, hour: empty)
+    monkeypatch.setattr("sys.argv", ["checks.py", "cadence", "--ours", "/o", "--theirs", "/t",
+                                     "--series", "binance_futures.BTCUSDT", "bybit_linear.ETHUSDT"])
+    checks.main()
+    out = capsys.readouterr().out
+    assert out.count("too few to time") == 4                       # both recordings, both series
+    import key_check
+    monkeypatch.setattr(key_check, "hour_rows", lambda root, s, day, hour: empty if "o" == root.name else _depth([1, 2]))
+    key_check.report(Path("/o"), Path("/t"), "binance_futures.BTCUSDT", __import__("datetime").date(2026, 12, 19), 12)
+    assert "not checked: ours has no book rows" in capsys.readouterr().out
