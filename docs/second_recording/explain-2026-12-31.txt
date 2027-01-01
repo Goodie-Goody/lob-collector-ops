@@ -1,0 +1,392 @@
+
+## binance_futures.BTCUSDT
+  book known in ours only: 659 minutes in 5 stretches
+    20 Dec 14:01 to 21 Dec 00:51 UTC, 650 min
+    21 Dec 14:16 to 21 Dec 14:21 UTC, 5 min
+    18 Dec 16:31 to 18 Dec 16:33 UTC, 2 min
+    18 Dec 18:29 to 18 Dec 18:30 UTC, 1 min
+    25 Dec 00:13 to 25 Dec 00:14 UTC, 1 min
+  book known in theirs only: 3 minutes in 2 stretches
+    23 Dec 23:31 to 23 Dec 23:33 UTC, 2 min
+    18 Dec 11:21 to 18 Dec 11:22 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 2573 minutes in 1895 stretches
+    18 Dec 09:59 to 18 Dec 10:09 UTC, 10 min
+    18 Dec 14:48 to 18 Dec 14:56 UTC, 8 min
+    18 Dec 15:57 to 18 Dec 16:03 UTC, 6 min
+    18 Dec 16:41 to 18 Dec 16:47 UTC, 6 min
+    18 Dec 22:04 to 18 Dec 22:10 UTC, 6 min
+    20 Dec 13:09 to 20 Dec 13:15 UTC, 6 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 36 minutes in 35 stretches
+    26 Dec 14:02 to 26 Dec 14:04 UTC, 2 min
+    18 Dec 10:14 to 18 Dec 10:15 UTC, 1 min
+    18 Dec 15:40 to 18 Dec 15:41 UTC, 1 min
+    18 Dec 19:15 to 18 Dec 19:16 UTC, 1 min
+    19 Dec 01:32 to 19 Dec 01:33 UTC, 1 min
+    19 Dec 08:54 to 19 Dec 08:55 UTC, 1 min
+  R5 payment 20 Dec 16:00 UTC missed: theirs has no rate in the minute before
+  R5 payment 21 Dec 00:00 UTC missed: theirs has no rate in the minute before
+  R5 rates published at the same time: 737718, of which 0 differ by more than 1e-08; rates only ours has: 39593, only theirs: 207
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9345 over 12298 minutes
+  ofi_book_l5_quote: spearman 0.9001 over 12298 minutes
+  ofi_book_l10_quote: spearman 0.8842 over 12298 minutes
+  R1 depth: of the 2573 minutes differing by over 5%, ours is lower in 50%; median ours/theirs over all 12298 minutes 1.0000
+  R4 spread: update in the last 25 ms in 17% of the 36 minutes that differ, 25% of the 12262 others
+  R1 depth: update in the last 25 ms in 24% of the 2573 minutes that differ, 25% of the 9725 others
+  R4 spread: update in the last 100 ms in 100% of the 36 minutes that differ, 98% of the 12262 others
+  R1 depth: update in the last 100 ms in 98% of the 2573 minutes that differ, 98% of the 9725 others
+  R5 on payments whose minute before is known in both: 25 payments, 0 missed
+  referee, ours: 26 payments; rate in force off the rate paid by a median 5.0e-08, at most 1.6e-06
+  referee, theirs: 24 payments; rate in force off the rate paid by a median 1.3e-07, at most 1.6e-06
+  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+
+## binance_futures.ETHUSDT
+  book known in ours only: 658 minutes in 5 stretches
+    20 Dec 14:02 to 21 Dec 00:51 UTC, 649 min
+    21 Dec 14:16 to 21 Dec 14:21 UTC, 5 min
+    18 Dec 16:31 to 18 Dec 16:33 UTC, 2 min
+    18 Dec 18:29 to 18 Dec 18:30 UTC, 1 min
+    22 Dec 13:14 to 22 Dec 13:15 UTC, 1 min
+  book known in theirs only: 3 minutes in 2 stretches
+    23 Dec 23:31 to 23 Dec 23:33 UTC, 2 min
+    18 Dec 11:21 to 18 Dec 11:22 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 3404 minutes in 2304 stretches
+    24 Dec 16:14 to 24 Dec 16:24 UTC, 10 min
+    26 Dec 02:51 to 26 Dec 03:00 UTC, 9 min
+    18 Dec 02:17 to 18 Dec 02:25 UTC, 8 min
+    22 Dec 15:33 to 22 Dec 15:41 UTC, 8 min
+    22 Dec 22:07 to 22 Dec 22:15 UTC, 8 min
+    24 Dec 14:41 to 24 Dec 14:49 UTC, 8 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 28 minutes in 27 stretches
+    20 Dec 14:00 to 20 Dec 14:02 UTC, 2 min
+    18 Dec 14:30 to 18 Dec 14:31 UTC, 1 min
+    18 Dec 14:46 to 18 Dec 14:47 UTC, 1 min
+    18 Dec 15:54 to 18 Dec 15:55 UTC, 1 min
+    18 Dec 15:58 to 18 Dec 15:59 UTC, 1 min
+    18 Dec 22:19 to 18 Dec 22:20 UTC, 1 min
+  R5 payment 20 Dec 16:00 UTC missed: theirs has no rate in the minute before
+  R5 payment 21 Dec 00:00 UTC missed: theirs has no rate in the minute before
+  R5 rates published at the same time: 737718, of which 0 differ by more than 1e-08; rates only ours has: 39593, only theirs: 207
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9257 over 12299 minutes
+  ofi_book_l5_quote: spearman 0.8796 over 12299 minutes
+  ofi_book_l10_quote: spearman 0.8738 over 12299 minutes
+  R1 depth: of the 3404 minutes differing by over 5%, ours is lower in 49%; median ours/theirs over all 12299 minutes 1.0000
+  R4 spread: update in the last 25 ms in 14% of the 28 minutes that differ, 25% of the 12271 others
+  R1 depth: update in the last 25 ms in 25% of the 3404 minutes that differ, 24% of the 8895 others
+  R4 spread: update in the last 100 ms in 93% of the 28 minutes that differ, 98% of the 12271 others
+  R1 depth: update in the last 100 ms in 98% of the 3404 minutes that differ, 98% of the 8895 others
+  R5 on payments whose minute before is known in both: 25 payments, 0 missed
+  referee, ours: 26 payments; rate in force off the rate paid by a median 1.3e-07, at most 2.2e-06
+  referee, theirs: 24 payments; rate in force off the rate paid by a median 3.0e-07, at most 2.2e-06
+  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+
+## binance_futures.SOLUSDT
+  book known in ours only: 659 minutes in 6 stretches
+    20 Dec 14:06 to 21 Dec 00:52 UTC, 646 min
+    21 Dec 14:16 to 21 Dec 14:22 UTC, 6 min
+    18 Dec 16:31 to 18 Dec 16:34 UTC, 3 min
+    18 Dec 18:29 to 18 Dec 18:31 UTC, 2 min
+    22 Dec 13:14 to 22 Dec 13:15 UTC, 1 min
+    25 Dec 06:25 to 25 Dec 06:26 UTC, 1 min
+  book known in theirs only: 3 minutes in 2 stretches
+    23 Dec 23:31 to 23 Dec 23:33 UTC, 2 min
+    18 Dec 11:21 to 18 Dec 11:22 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 1958 minutes in 1541 stretches
+    18 Dec 15:07 to 18 Dec 15:14 UTC, 7 min
+    22 Dec 22:25 to 22 Dec 22:32 UTC, 7 min
+    18 Dec 14:56 to 18 Dec 15:02 UTC, 6 min
+    22 Dec 15:00 to 22 Dec 15:06 UTC, 6 min
+    23 Dec 02:58 to 23 Dec 03:04 UTC, 6 min
+    24 Dec 05:51 to 24 Dec 05:57 UTC, 6 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 1 minutes in 1 stretches
+    19 Dec 08:54 to 19 Dec 08:55 UTC, 1 min
+  R5 payment 20 Dec 16:00 UTC missed: theirs has no rate in the minute before
+  R5 payment 21 Dec 00:00 UTC missed: theirs has no rate in the minute before
+  R5 rates published at the same time: 737718, of which 0 differ by more than 1e-08; rates only ours has: 39593, only theirs: 207
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9703 over 12298 minutes
+  ofi_book_l5_quote: spearman 0.9780 over 12298 minutes
+  ofi_book_l10_quote: spearman 0.9782 over 12298 minutes
+  R1 depth: of the 1958 minutes differing by over 5%, ours is lower in 48%; median ours/theirs over all 12298 minutes 1.0000
+  R4 spread: update in the last 25 ms in 0% of the 1 minutes that differ, 25% of the 12297 others
+  R1 depth: update in the last 25 ms in 25% of the 1958 minutes that differ, 25% of the 10340 others
+  R4 spread: update in the last 100 ms in 100% of the 1 minutes that differ, 93% of the 12297 others
+  R1 depth: update in the last 100 ms in 93% of the 1958 minutes that differ, 93% of the 10340 others
+  R5 on payments whose minute before is known in both: 25 payments, 0 missed
+  referee, ours: 26 payments; rate in force off the rate paid by a median 0.0e+00, at most 9.3e-07
+  referee, theirs: 24 payments; rate in force off the rate paid by a median 0.0e+00, at most 9.3e-07
+  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+
+## bybit_linear.BTCUSDT
+  book known in ours only: 2 minutes in 1 stretches
+    18 Dec 18:29 to 18 Dec 18:31 UTC, 2 min
+  book known in theirs only: 2 minutes in 2 stretches
+    18 Dec 11:22 to 18 Dec 11:23 UTC, 1 min
+    20 Dec 22:54 to 20 Dec 22:55 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 11216 minutes in 855 stretches
+    19 Dec 08:54 to 19 Dec 12:46 UTC, 232 min
+    26 Dec 14:06 to 26 Dec 17:06 UTC, 180 min
+    20 Dec 10:10 to 20 Dec 13:09 UTC, 179 min
+    26 Dec 05:06 to 26 Dec 07:51 UTC, 165 min
+    25 Dec 17:56 to 25 Dec 20:23 UTC, 147 min
+    25 Dec 02:46 to 25 Dec 05:10 UTC, 144 min
+  R1 depth differs by more than 5%: 1085 minutes in 767 stretches
+    18 Dec 01:00 to 18 Dec 01:10 UTC, 10 min
+    21 Dec 16:51 to 21 Dec 16:59 UTC, 8 min
+    21 Dec 22:43 to 21 Dec 22:50 UTC, 7 min
+    24 Dec 15:20 to 24 Dec 15:27 UTC, 7 min
+    18 Dec 13:13 to 18 Dec 13:19 UTC, 6 min
+    20 Dec 14:30 to 20 Dec 14:36 UTC, 6 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 9 minutes in 9 stretches
+    19 Dec 08:54 to 19 Dec 08:55 UTC, 1 min
+    21 Dec 15:07 to 21 Dec 15:08 UTC, 1 min
+    21 Dec 18:33 to 21 Dec 18:34 UTC, 1 min
+    22 Dec 20:46 to 22 Dec 20:47 UTC, 1 min
+    23 Dec 15:21 to 23 Dec 15:22 UTC, 1 min
+    23 Dec 18:48 to 23 Dec 18:49 UTC, 1 min
+  R5 rates published at the same time: 399869, of which 1315 differ by more than 1e-08; rates only ours has: 276, only theirs: 1430085
+    size of the differences: 364 near 1e-8, 951 near 1e-7
+      when: 80 minutes in 28 stretches
+    21 Dec 05:35 to 21 Dec 05:43 UTC, 8 min
+    18 Dec 07:23 to 18 Dec 07:30 UTC, 7 min
+    21 Dec 06:41 to 21 Dec 06:46 UTC, 5 min
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 0.010 of each minute; minutes below 0.5: 12905
+  ofi_book_l1_quote: spearman 0.9508 over 12956 minutes
+  ofi_book_l5_quote: spearman 0.9177 over 12956 minutes
+  ofi_book_l10_quote: spearman 0.9018 over 12956 minutes
+  R1 depth: of the 1085 minutes differing by over 5%, ours is lower in 96%; median ours/theirs over all 1740 minutes 0.8972
+  R4 spread: update in the last 25 ms in 100% of the 9 minutes that differ, 100% of the 12947 others
+  R1 depth: update in the last 25 ms in 100% of the 1085 minutes that differ, 100% of the 655 others
+  R4 spread: update in the last 100 ms in 100% of the 9 minutes that differ, 100% of the 12947 others
+  R1 depth: update in the last 100 ms in 100% of the 1085 minutes that differ, 100% of the 655 others
+  R5 on payments whose minute before is known in both: 27 payments, 0 missed
+  referee, ours: 27 payments; rate in force off the rate paid by a median 4.2e-07, at most 1.5e-06
+  referee, theirs: 27 payments; rate in force off the rate paid by a median 4.2e-07, at most 1.5e-06
+  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+
+## bybit_linear.ETHUSDT
+  book known in ours only: 2 minutes in 1 stretches
+    18 Dec 18:29 to 18 Dec 18:31 UTC, 2 min
+  book known in theirs only: 2 minutes in 2 stretches
+    18 Dec 11:22 to 18 Dec 11:23 UTC, 1 min
+    20 Dec 22:54 to 20 Dec 22:55 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 5527 minutes in 2852 stretches
+    22 Dec 22:15 to 22 Dec 22:51 UTC, 36 min
+    18 Dec 14:29 to 18 Dec 14:51 UTC, 22 min
+    18 Dec 16:56 to 18 Dec 17:16 UTC, 20 min
+    18 Dec 15:05 to 18 Dec 15:23 UTC, 18 min
+    19 Dec 00:33 to 19 Dec 00:48 UTC, 15 min
+    18 Dec 17:30 to 18 Dec 17:44 UTC, 14 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 31 minutes in 31 stretches
+    18 Dec 00:09 to 18 Dec 00:10 UTC, 1 min
+    18 Dec 05:15 to 18 Dec 05:16 UTC, 1 min
+    18 Dec 06:05 to 18 Dec 06:06 UTC, 1 min
+    18 Dec 09:48 to 18 Dec 09:49 UTC, 1 min
+    18 Dec 17:21 to 18 Dec 17:22 UTC, 1 min
+    18 Dec 19:31 to 18 Dec 19:32 UTC, 1 min
+  R5 payment 20 Dec 08:00 UTC missed: the rates in force differ
+  R5 payment 26 Dec 08:00 UTC missed: the rates in force differ
+  R5 rates published at the same time: 362714, of which 2020 differ by more than 1e-08; rates only ours has: 160, only theirs: 1058081
+    size of the differences: 187 near 1e-8, 1833 near 1e-7
+      when: 107 minutes in 22 stretches
+    20 Dec 07:48 to 20 Dec 08:01 UTC, 13 min
+    23 Dec 06:15 to 23 Dec 06:24 UTC, 9 min
+    25 Dec 06:56 to 25 Dec 07:05 UTC, 9 min
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9461 over 12956 minutes
+  ofi_book_l5_quote: spearman 0.9157 over 12956 minutes
+  ofi_book_l10_quote: spearman 0.9124 over 12956 minutes
+  R1 depth: of the 5527 minutes differing by over 5%, ours is lower in 52%; median ours/theirs over all 12956 minutes 1.0000
+  R4 spread: update in the last 25 ms in 0% of the 31 minutes that differ, 0% of the 12925 others
+  R1 depth: update in the last 25 ms in 0% of the 5527 minutes that differ, 0% of the 7429 others
+  R4 spread: update in the last 100 ms in 100% of the 31 minutes that differ, 99% of the 12925 others
+  R1 depth: update in the last 100 ms in 100% of the 5527 minutes that differ, 99% of the 7429 others
+  R5 on payments whose minute before is known in both: 27 payments, 2 missed
+  referee, ours: 27 payments; rate in force off the rate paid by a median 2.6e-07, at most 9.6e-07
+  referee, theirs: 27 payments; rate in force off the rate paid by a median 2.6e-07, at most 9.6e-07
+  referee: payments where the sources differ: 2; ours closer to the rate paid at 1, theirs at 1
+
+## bybit_linear.SOLUSDT
+  book known in ours only: 3 minutes in 2 stretches
+    18 Dec 18:29 to 18 Dec 18:31 UTC, 2 min
+    25 Dec 06:01 to 25 Dec 06:02 UTC, 1 min
+  book known in theirs only: 2 minutes in 2 stretches
+    18 Dec 11:22 to 18 Dec 11:23 UTC, 1 min
+    20 Dec 22:54 to 20 Dec 22:55 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 3604 minutes in 2384 stretches
+    25 Dec 13:05 to 25 Dec 13:17 UTC, 12 min
+    18 Dec 00:09 to 18 Dec 00:18 UTC, 9 min
+    20 Dec 13:32 to 20 Dec 13:41 UTC, 9 min
+    22 Dec 21:22 to 22 Dec 21:31 UTC, 9 min
+    23 Dec 15:17 to 23 Dec 15:26 UTC, 9 min
+    20 Dec 22:43 to 20 Dec 22:51 UTC, 8 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 2 minutes in 2 stretches
+    19 Dec 04:32 to 19 Dec 04:33 UTC, 1 min
+    23 Dec 05:11 to 23 Dec 05:12 UTC, 1 min
+  R5 payment 20 Dec 00:00 UTC missed: the rates in force differ
+  R5 rates published at the same time: 278634, of which 296 differ by more than 1e-08; rates only ours has: 143, only theirs: 833224
+    size of the differences: 29 near 1e-8, 267 near 1e-7
+      when: 31 minutes in 11 stretches
+    26 Dec 15:37 to 26 Dec 15:49 UTC, 12 min
+    18 Dec 01:34 to 18 Dec 01:36 UTC, 2 min
+    19 Dec 23:59 to 20 Dec 00:01 UTC, 2 min
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9605 over 12955 minutes
+  ofi_book_l5_quote: spearman 0.9804 over 12955 minutes
+  ofi_book_l10_quote: spearman 0.9793 over 12955 minutes
+  R1 depth: of the 3604 minutes differing by over 5%, ours is lower in 50%; median ours/theirs over all 12955 minutes 1.0000
+  R4 spread: update in the last 25 ms in 0% of the 2 minutes that differ, 0% of the 12953 others
+  R1 depth: update in the last 25 ms in 0% of the 3604 minutes that differ, 0% of the 9351 others
+  R4 spread: update in the last 100 ms in 100% of the 2 minutes that differ, 91% of the 12953 others
+  R1 depth: update in the last 100 ms in 92% of the 3604 minutes that differ, 90% of the 9351 others
+  R5 on payments whose minute before is known in both: 27 payments, 1 missed
+  referee, ours: 27 payments; rate in force off the rate paid by a median 2.7e-07, at most 1.9e-06
+  referee, theirs: 27 payments; rate in force off the rate paid by a median 2.5e-07, at most 1.9e-06
+  referee: payments where the sources differ: 1; ours closer to the rate paid at 0, theirs at 1
+
+## kraken.BTCUSD
+  book known in ours only: 85 minutes in 1 stretches
+    18 Dec 00:00 to 18 Dec 01:25 UTC, 85 min
+  book known in theirs only: 4 minutes in 3 stretches
+    20 Dec 17:23 to 20 Dec 17:25 UTC, 2 min
+    18 Dec 11:23 to 18 Dec 11:24 UTC, 1 min
+    23 Dec 23:34 to 23 Dec 23:35 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 5710 minutes in 2987 stretches
+    24 Dec 18:48 to 24 Dec 19:06 UTC, 18 min
+    24 Dec 20:20 to 24 Dec 20:32 UTC, 12 min
+    25 Dec 14:17 to 25 Dec 14:29 UTC, 12 min
+    18 Dec 18:06 to 18 Dec 18:17 UTC, 11 min
+    24 Dec 01:02 to 24 Dec 01:13 UTC, 11 min
+    26 Dec 04:21 to 26 Dec 04:32 UTC, 11 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 350 minutes in 319 stretches
+    18 Dec 14:59 to 18 Dec 15:02 UTC, 3 min
+    19 Dec 01:35 to 19 Dec 01:38 UTC, 3 min
+    20 Dec 13:09 to 20 Dec 13:12 UTC, 3 min
+    22 Dec 22:13 to 22 Dec 22:16 UTC, 3 min
+    23 Dec 02:03 to 23 Dec 02:06 UTC, 3 min
+    19 Dec 00:34 to 19 Dec 00:36 UTC, 2 min
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9761 over 12871 minutes
+  ofi_book_l5_quote: spearman 0.9790 over 12871 minutes
+  ofi_book_l10_quote: spearman 0.9778 over 12871 minutes
+  R1 depth: of the 5710 minutes differing by over 5%, ours is lower in 49%; median ours/theirs over all 12871 minutes 1.0000
+  R4 spread: update in the last 25 ms in 99% of the 350 minutes that differ, 57% of the 12521 others
+  R1 depth: update in the last 25 ms in 59% of the 5710 minutes that differ, 58% of the 7161 others
+  R4 spread: update in the last 100 ms in 100% of the 350 minutes that differ, 91% of the 12521 others
+  R1 depth: update in the last 100 ms in 92% of the 5710 minutes that differ, 91% of the 7161 others
+
+## kraken.ETHUSD
+  book known in ours only: 14 minutes in 1 stretches
+    18 Dec 00:00 to 18 Dec 00:14 UTC, 14 min
+  book known in theirs only: 4 minutes in 3 stretches
+    20 Dec 17:23 to 20 Dec 17:25 UTC, 2 min
+    18 Dec 11:23 to 18 Dec 11:24 UTC, 1 min
+    23 Dec 23:34 to 23 Dec 23:35 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 4956 minutes in 2824 stretches
+    22 Dec 15:39 to 22 Dec 15:52 UTC, 13 min
+    21 Dec 17:04 to 21 Dec 17:16 UTC, 12 min
+    25 Dec 02:02 to 25 Dec 02:14 UTC, 12 min
+    20 Dec 23:12 to 20 Dec 23:22 UTC, 10 min
+    19 Dec 01:09 to 19 Dec 01:18 UTC, 9 min
+    22 Dec 05:59 to 22 Dec 06:08 UTC, 9 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 1032 minutes in 894 stretches
+    22 Dec 22:38 to 22 Dec 22:47 UTC, 9 min
+    18 Dec 14:49 to 18 Dec 14:53 UTC, 4 min
+    22 Dec 22:33 to 22 Dec 22:37 UTC, 4 min
+    18 Dec 15:01 to 18 Dec 15:04 UTC, 3 min
+    18 Dec 16:26 to 18 Dec 16:29 UTC, 3 min
+    18 Dec 22:02 to 18 Dec 22:05 UTC, 3 min
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9415 over 12942 minutes
+  ofi_book_l5_quote: spearman 0.9577 over 12942 minutes
+  ofi_book_l10_quote: spearman 0.9591 over 12942 minutes
+  R1 depth: of the 4956 minutes differing by over 5%, ours is lower in 48%; median ours/theirs over all 12942 minutes 1.0000
+  R4 spread: update in the last 25 ms in 99% of the 1032 minutes that differ, 52% of the 11910 others
+  R1 depth: update in the last 25 ms in 58% of the 4956 minutes that differ, 55% of the 7986 others
+  R4 spread: update in the last 100 ms in 100% of the 1032 minutes that differ, 88% of the 11910 others
+  R1 depth: update in the last 100 ms in 90% of the 4956 minutes that differ, 89% of the 7986 others
+
+## kraken.SOLUSD
+  book known in ours only: 50 minutes in 1 stretches
+    18 Dec 00:00 to 18 Dec 00:50 UTC, 50 min
+  book known in theirs only: 4 minutes in 3 stretches
+    20 Dec 17:23 to 20 Dec 17:25 UTC, 2 min
+    18 Dec 11:23 to 18 Dec 11:24 UTC, 1 min
+    23 Dec 23:34 to 23 Dec 23:35 UTC, 1 min
+  R1 depth: missing in ours only: 0 minutes in 0 stretches
+  R1 depth: missing in theirs only: 0 minutes in 0 stretches
+  R1 depth differs by more than 5%: 2678 minutes in 1997 stretches
+    25 Dec 21:29 to 25 Dec 21:38 UTC, 9 min
+    18 Dec 01:30 to 18 Dec 01:37 UTC, 7 min
+    18 Dec 19:52 to 18 Dec 19:58 UTC, 6 min
+    22 Dec 23:57 to 23 Dec 00:03 UTC, 6 min
+    24 Dec 18:40 to 24 Dec 18:46 UTC, 6 min
+    25 Dec 14:39 to 25 Dec 14:45 UTC, 6 min
+  R4 spread: missing in ours only: 0 minutes in 0 stretches
+  R4 spread: missing in theirs only: 0 minutes in 0 stretches
+  R4 spread differs (both books known): 233 minutes in 226 stretches
+    21 Dec 14:40 to 21 Dec 14:43 UTC, 3 min
+    20 Dec 13:09 to 20 Dec 13:11 UTC, 2 min
+    22 Dec 05:35 to 22 Dec 05:37 UTC, 2 min
+    22 Dec 21:39 to 22 Dec 21:41 UTC, 2 min
+    22 Dec 23:18 to 22 Dec 23:20 UTC, 2 min
+    23 Dec 02:24 to 23 Dec 02:26 UTC, 2 min
+  -- added after the results (31 Dec 2026): explains, does not change the verdict --
+  2-bp band reached (ours): mean 1.000 of each minute; minutes below 0.5: 0
+  2-bp band reached (theirs): mean 1.000 of each minute; minutes below 0.5: 0
+  ofi_book_l1_quote: spearman 0.9643 over 12906 minutes
+  ofi_book_l5_quote: spearman 0.9938 over 12906 minutes
+  ofi_book_l10_quote: spearman 0.9945 over 12906 minutes
+  R1 depth: of the 2678 minutes differing by over 5%, ours is lower in 43%; median ours/theirs over all 12906 minutes 1.0000
+  R4 spread: update in the last 25 ms in 94% of the 233 minutes that differ, 31% of the 12673 others
+  R1 depth: update in the last 25 ms in 37% of the 2678 minutes that differ, 32% of the 10228 others
+  R4 spread: update in the last 100 ms in 100% of the 233 minutes that differ, 68% of the 12673 others
+  R1 depth: update in the last 100 ms in 72% of the 2678 minutes that differ, 67% of the 10228 others
