@@ -52,13 +52,17 @@ def files(root: Path, table: str, series: str, days: list[date]) -> list[Path]:
 
 
 def median_lag_ms(depth_files: list[Path]) -> int:
-    """Median of receive time minus exchange time over the updates."""
-    lags = [pl.read_parquet(f, columns=["timestamp_ms", "exchange_ts"]).drop_nulls()
-            .select((pl.col("timestamp_ms") - pl.col("exchange_ts")).alias("lag")) for f in depth_files]
-    lags = [x for x in lags if x.height]
-    if not lags:
+    """Median of receive time minus exchange time over the updates, streamed: a day of Binance
+    futures depth doesn't fit in memory whole (31 Dec 2026: killed at 11.6 GB reading it)."""
+    lag = (pl.scan_parquet(depth_files).select((pl.col("timestamp_ms") - pl.col("exchange_ts")).alias("lag"))
+           .drop_nulls().select(pl.col("lag").median(), pl.len()))
+    try:
+        lag = lag.collect(engine="streaming")
+    except TypeError:                                    # polars before 1.23
+        lag = lag.collect(streaming=True)
+    if not lag["len"][0]:
         raise SystemExit(f"no exchange times in {depth_files[:1]}: can't move the book to the exchange's clock")
-    return int(pl.concat(lags)["lag"].median())
+    return int(lag["lag"][0])
 
 
 def copy(src: Path, dst: Path, series: list[str], days: list[date], clock: str) -> dict:
@@ -72,14 +76,19 @@ def copy(src: Path, dst: Path, series: list[str], days: list[date], clock: str) 
         lags[s] = lag
         for table in TABLES:
             for f in files(src, table, s, days):
-                df = pl.read_parquet(f)
-                if clock == "exchange" and table == "depth":
-                    df = df.with_columns(pl.coalesce("exchange_ts", "timestamp_ms").alias("timestamp_ms"))
-                elif clock == "exchange" and table == "snapshots":
-                    df = df.with_columns(pl.col("timestamp_ms") - lag)
                 out = dst / f.relative_to(src)
                 out.parent.mkdir(parents=True, exist_ok=True)
-                df.write_parquet(out)
+                if clock == "receive":
+                    import shutil
+                    shutil.copyfile(f, out)              # as recorded: byte for byte
+                    continue
+                df = pl.scan_parquet(f)                  # streamed, a chunk at a time, in file order
+                if table == "depth":
+                    df = df.with_columns(pl.coalesce("exchange_ts", "timestamp_ms").alias("timestamp_ms"))
+                elif table == "snapshots":
+                    df = df.with_columns(pl.col("timestamp_ms") - lag)
+                df.sink_parquet(out, maintain_order=True)
+        print(f"  copied {s} ({clock} clock)", flush=True)
     return lags
 
 
@@ -112,10 +121,12 @@ def main():
         feats = {}
         for who, src in (("ours", args.ours.expanduser()), ("theirs", args.theirs.expanduser())):
             raw, work = out / clock / who / "raw", out / clock / who / "work"
+            print(f"{clock} clock, {who}: copying", flush=True)
             lags = copy(src, raw, args.series, days, clock)
             if clock == "exchange":
                 print(f"{who}: median delay moved off each snapshot, ms: {lags}", flush=True)
-            build(raw, work, args.series, days[0], day, workers=args.workers,
+            print(f"{clock} clock, {who}: building", flush=True)
+            build(raw, work, args.series, days[0], day, workers=args.workers, export_workers=1,
                   recordings=(args.ours.expanduser(), args.theirs.expanduser()))
             feats[who] = work
         for s in args.series:
