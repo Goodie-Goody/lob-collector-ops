@@ -35,7 +35,7 @@ def hour_rows(root: Path, series: str, day: date, hour: int) -> pl.DataFrame:
         raise SystemExit(f"no depth files for {series} around {day} under {root}")
     lo = int(datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).timestamp() * 1000)
     names = pl.read_parquet_schema(fs[0])
-    ids = ["last_update_id"] if "last_update_id" in names else []
+    ids = [c for c in ("first_update_id", "last_update_id") if c in names]
     return (pl.scan_parquet(fs).select("timestamp_ms", *PARTS, *ids).drop_nulls("exchange_ts")
             .filter((pl.col("exchange_ts") >= lo) & (pl.col("exchange_ts") < lo + 3_600_000))
             .collect(engine="streaming"))
