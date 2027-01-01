@@ -34,3 +34,12 @@ def test_repeated_rows_are_counted_with_repeats_and_left_out_of_the_offsets():
     theirs = _rows(3)
     assert key_check.matched(ours, theirs, key_check.PARTS) == 3
     assert key_check.time_offsets(ours, theirs).len() == 2  # the repeated (side, price, size) is left out
+
+
+def test_rows_of_the_same_message_are_paired_by_update_id():
+    # one price level changing to the same size in ten messages: only the update id pairs them
+    ours = _rows(10).with_columns(pl.lit(100.0).alias("price"), pl.Series("last_update_id", range(10)))
+    theirs = ours.with_columns(pl.col("exchange_ts") - 30)
+    dt = key_check.same_message_offsets(ours, theirs)
+    assert dt.len() == 10 and (dt == -30).all()
+    assert key_check.same_message_offsets(_rows(5), _rows(5)).is_empty()     # no ids: not tested

@@ -8,7 +8,9 @@ parts must be stored differently in the two recordings. For one hour of one seri
 * for rows whose (side, price, size) occurs once in each recording in the hour, the difference
   between the two exchange times (theirs minus ours): the share that are equal, and percentiles;
 * in each recording, exchange time minus receive time: near 0 in theirs would mean their
-  "exchange time" is a receive time.
+  "exchange time" is a receive time;
+* where both carry the exchange's update id (Binance, Bybit), the two exchange times of rows of the
+  same message (same id, side, price and size): the exact test of whether they hold the same time.
 
 Only counts, shares and time differences are printed: no price, size or time from either recording.
 
@@ -32,7 +34,9 @@ def hour_rows(root: Path, series: str, day: date, hour: int) -> pl.DataFrame:
     if not fs:
         raise SystemExit(f"no depth files for {series} around {day} under {root}")
     lo = int(datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).timestamp() * 1000)
-    return (pl.scan_parquet(fs).select("timestamp_ms", *PARTS).drop_nulls("exchange_ts")
+    names = pl.read_parquet_schema(fs[0])
+    ids = ["last_update_id"] if "last_update_id" in names else []
+    return (pl.scan_parquet(fs).select("timestamp_ms", *PARTS, *ids).drop_nulls("exchange_ts")
             .filter((pl.col("exchange_ts") >= lo) & (pl.col("exchange_ts") < lo + 3_600_000))
             .collect(engine="streaming"))
 
@@ -47,6 +51,17 @@ def time_offsets(a: pl.DataFrame, b: pl.DataFrame) -> pl.Series:
     """Theirs minus ours exchange time, for rows whose (side, price, size) occurs once in each."""
     key = ["side", "price", "quantity"]
     once = lambda d: d.filter(pl.len().over(key) == 1).select(*key, "exchange_ts")
+    j = once(a).join(once(b), on=key, suffix="_b")
+    return (j["exchange_ts_b"] - j["exchange_ts"]).alias("dt")
+
+
+def same_message_offsets(a: pl.DataFrame, b: pl.DataFrame) -> pl.Series:
+    """Theirs minus ours exchange time, for rows of the same message: the same update id, side, price
+    and size, where that occurs once in each."""
+    key = ["last_update_id", "side", "price", "quantity"]
+    if not all("last_update_id" in d.columns for d in (a, b)):
+        return pl.Series("dt", [], pl.Int64)
+    once = lambda d: d.drop_nulls("last_update_id").filter(pl.len().over(key) == 1).select(*key, "exchange_ts")  # noqa: E731
     j = once(a).join(once(b), on=key, suffix="_b")
     return (j["exchange_ts_b"] - j["exchange_ts"]).alias("dt")
 
@@ -72,6 +87,10 @@ def report(ours: Path, theirs: Path, series: str, day: date, hour: int):
     if not dt.is_empty():
         print(f"  exchange time, theirs minus ours, rows with a unique (side, price, size): equal in "
               f"{(dt == 0).mean():.2%}; {pct(dt)}")
+    same = same_message_offsets(a, b)
+    if not same.is_empty():
+        print(f"  exchange time, theirs minus ours, rows of the same message (update id): equal in "
+              f"{(same == 0).mean():.2%}; {pct(same)}")
     for name, d in (("ours", a), ("theirs", b)):
         lag = d["exchange_ts"] - d["timestamp_ms"]
         print(f"  {name}: exchange time minus receive time: equal in {(lag == 0).mean():.2%}; {pct(lag)}")
