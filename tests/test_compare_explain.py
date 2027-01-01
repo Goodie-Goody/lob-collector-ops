@@ -59,7 +59,8 @@ def test_the_checks_after_the_results_are_marked_and_say_who_matches_the_exchang
     assert "ofi_book_l1_quote: spearman 1.0000 over 170 minutes" in out[after:]
     assert "referee, ours: 1 payments; rate in force off the rate paid by a median 0.0e+00" in out[after:]
     assert "referee, theirs: 1 payments; rate in force off the rate paid by a median 5.0e-05" in out[after:]
-    assert "payments where the sources differ: 1; ours closer to the rate paid at 1, theirs at 0" in out[after:]
+    assert "the sources differ at 1 payments, 1 in the exchange's history; ours closer to the rate paid at 1, theirs at 0" \
+        in out[after:]
     assert "R5 on payments whose minute before is known in both:" in out[after:]
 
 
@@ -72,8 +73,8 @@ def test_the_minute_boundary_check_counts_updates_near_each_minute_end(tmp_path,
     m = LO // 60_000
     ts = [(m + 3) * 60_000 - 10, (m + 3) * 60_000 - 80, (m + 7) * 60_000 - 50, (m + 9) * 60_000 + 100]
     pl.DataFrame({"exchange_ts": ts}).write_parquet(folder / "2026-12-18.parquet")
-    assert explain.near_minute_end(tmp_path, "kraken.BTCUSD", 25) == {m + 2}
-    assert explain.near_minute_end(tmp_path, "kraken.BTCUSD", 100) == {m + 2, m + 6}
+    assert explain.near_minute_end(tmp_path, "kraken.BTCUSD", 25) == ({m + 2}, {m // 1440})
+    assert explain.near_minute_end(tmp_path, "kraken.BTCUSD", 100)[0] == {m + 2, m + 6}
     explain.boundary("R4 spread", {m + 2, m + 6}, {m + 1, m + 4}, {m + 2, m + 6, m + 4}, 100)
     assert "update in the last 100 ms in 100% of the 2 minutes that differ, 50% of the 2 others" in capsys.readouterr().out
 
@@ -83,7 +84,7 @@ def test_the_bybit_folder_is_found_too(tmp_path):
     folder.mkdir(parents=True)
     m = LO // 60_000
     pl.DataFrame({"exchange_ts": [(m + 1) * 60_000 - 5]}).write_parquet(folder / "2026-12-18.parquet")
-    assert explain.near_minute_end(tmp_path, "bybit_linear.BTCUSDT", 25) == {m}
+    assert explain.near_minute_end(tmp_path, "bybit_linear.BTCUSDT", 25)[0] == {m}
 
 
 
@@ -95,3 +96,43 @@ def test_it_says_in_which_direction_depth_differs(monkeypatch, capsys):
     explain.explain(Path("/work"), "kraken.BTCUSD")
     assert "of the 30 minutes differing by over 5%, ours is lower in 100%; median ours/theirs over all 100 minutes 1.0000" \
         in capsys.readouterr().out
+
+
+
+def test_a_wrong_recording_folder_stops_instead_of_reading_as_no_late_updates(tmp_path):
+    import pytest
+    with pytest.raises(SystemExit, match="no depth folder"):
+        explain.near_minute_end(tmp_path, "kraken.BTCUSD", 25)
+
+
+def test_minutes_of_days_not_read_are_not_counted(capsys):
+    day = LO // 60_000 // 1440
+    read_day, other_day = day * 1440, (day + 1) * 1440
+    explain.boundary("R4 spread", {read_day + 5, other_day + 5}, {read_day + 6, other_day + 6}, {read_day + 5}, 25,
+                     read={day})
+    assert "in 100% of the 1 minutes that differ, 0% of the 1 others" in capsys.readouterr().out
+
+
+def _referee(monkeypatch, capsys, fund, paid):
+    ours = theirs = _feats(200)
+    monkeypatch.setattr(explain, "read_feats", lambda w, s: ours if w.name == "ours" else theirs)
+    monkeypatch.setattr(explain, "read_perp", lambda w, s, t: fund[w.name])
+    monkeypatch.setattr(explain, "paid_rates", lambda s, lo, hi: paid)
+    explain.explain(Path("/work"), "bybit_linear.BTCUSDT", referee=True)
+    return capsys.readouterr().out
+
+
+def test_the_median_distance_from_the_rate_paid_averages_the_two_middle_payments(monkeypatch, capsys):
+    p1, p2 = LO + 8 * 3_600_000, LO + 16 * 3_600_000
+    rows = pl.DataFrame({"exchange_ts": [p1 - 30_000, p2 - 30_000], "funding_rate": [1e-3, 1e-3]})
+    out = _referee(monkeypatch, capsys, {"ours": rows, "theirs": rows}, {p1: 1e-3 - 1e-4, p2: 1e-3 - 3e-4})
+    assert "referee, ours: 2 payments; rate in force off the rate paid by a median 2.0e-04" in out
+
+
+def test_differences_outside_the_exchange_history_are_not_reported_as_none(monkeypatch, capsys):
+    p1 = LO + 8 * 3_600_000
+    fund = {"ours": pl.DataFrame({"exchange_ts": [p1 - 30_000], "funding_rate": [1e-3]}),
+            "theirs": pl.DataFrame({"exchange_ts": [p1 - 30_000], "funding_rate": [2e-3]})}
+    out = _referee(monkeypatch, capsys, fund, {})
+    assert "the sources differ at 1 payments, none in the exchange's history: not checked" in out
+    assert "referee, ours: no payment of it is in the exchange's history: not checked" in out

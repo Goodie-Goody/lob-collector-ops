@@ -27,6 +27,7 @@ the verdicts without changing them:
 import argparse
 import json
 import os
+import statistics
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,25 +81,40 @@ def paid_rates(series: str, lo_ms: int, hi_ms: int) -> dict:
     return {int(r["fundingRateTimestamp"]) // 1000 * 1000: float(r["fundingRate"]) for r in rows}
 
 
-def near_minute_end(ours: Path, series: str, ms: int) -> set:
+def _epoch_day(d) -> int:
+    """Days since 1 Jan 1970, as minute // 1440 gives for a minute number."""
+    return d.toordinal() - 719163
+
+
+def near_minute_end(ours: Path, series: str, ms: int) -> tuple[set, set]:
     """Minutes (minute numbers, by the exchange's time) with a book update in their last `ms` ms,
-    from our recording's depth files, read a day and one column at a time."""
+    from our recording's depth files, read a day and one column at a time; and the days read (as
+    day numbers since 1970), so minutes of days without a file aren't taken as checked. Stops if
+    the series' folder doesn't exist: a wrong --ours would otherwise read as no late updates."""
     venue, asset = series.split(".")
     base = asset[: -len("USDT")] if asset.endswith("USDT") else asset[:-3]
     folder = ours / "depth" / venue / VENUES[venue][0](base)
-    out = set()
+    if not folder.is_dir():
+        raise SystemExit(f"no depth folder {folder}: is --ours our recording (fetch_ours.py's folder)?")
+    out, read = set(), set()
     for d in days(START, END):
         f = folder / f"{d}.parquet"
         if f.exists():
             t = pl.read_parquet(f, columns=["exchange_ts"]).drop_nulls()
             out |= set(t.filter(pl.col("exchange_ts") % 60_000 >= 60_000 - ms)
                        .select(pl.col("exchange_ts") // 60_000)["exchange_ts"].to_list())
-    return out
+            read.add(_epoch_day(d))
+    return out, read
 
 
-def boundary(label: str, differs: set, others: set, near: set, ms: int):
+def boundary(label: str, differs: set, others: set, near: set, ms: int, read: set | None = None):
+    """Share of the minutes that differ, and of the others, with a late update; only minutes of
+    days whose depth file was read count, and the days not read are said."""
+    if read is not None:
+        differs = {m for m in differs if m // 1440 in read}
+        others = {m for m in others if m // 1440 in read}
     if not differs:
-        print(f"  {label}: no minutes differ"); return
+        print(f"  {label}: no minutes differ on the days read"); return
     a = len(differs & near) / len(differs)
     b = len(others & near) / len(others) if others else float("nan")
     print(f"  {label}: update in the last {ms} ms in {a:.0%} of the {len(differs)} minutes that differ, "
@@ -147,9 +163,13 @@ def explain(work: Path, series: str, referee: bool = False, ours: Path | None = 
                                        / pl.col("mid_last") > 1e-9)["minute"].to_list())
             depth_far = set(far["minute"].to_list())
             for ms in (25, 100):
-                near = near_minute_end(ours, series, ms)
-                boundary("R4 spread", spread_wide, set(s["minute"].to_list()) - spread_wide, near, ms)
-                boundary("R1 depth", depth_far, set(d["minute"].to_list()) - depth_far, near, ms)
+                near, read = near_minute_end(ours, series, ms)
+                if ms == 25:
+                    gone = [str(x) for x in days(START, END) if _epoch_day(x) not in read]
+                    print(f"  minute boundary: depth files read for {len(read)} days"
+                          + (f"; none for {', '.join(gone)} (their minutes not counted)" if gone else ""))
+                boundary("R4 spread", spread_wide, set(s["minute"].to_list()) - spread_wide, near, ms, read)
+                boundary("R1 depth", depth_far, set(d["minute"].to_list()) - depth_far, near, ms, read)
     if series.split(".")[0] not in PERPS:
         extra()
         return
@@ -190,13 +210,20 @@ def explain(work: Path, series: str, referee: bool = False, ours: Path | None = 
             off = sorted(abs(mine[t] - paid[t]) for t in mine if t in paid and mine[t] is not None)
             if off:
                 print(f"  referee, {who}: {len(off)} payments; rate in force off the rate paid by a median "
-                      f"{off[len(off) // 2]:.1e}, at most {off[-1]:.1e}")
-        split = [t for t in sa if t in paid and sa[t] is not None and sb[t] is not None
-                 and abs(sa[t] - sb[t]) > rules.RATE_TOL]
-        ours_closer = sum(abs(sa[t] - paid[t]) < abs(sb[t] - paid[t]) for t in split)
-        theirs_closer = sum(abs(sb[t] - paid[t]) < abs(sa[t] - paid[t]) for t in split)
-        print(f"  referee: payments where the sources differ: {len(split)}; ours closer to the rate paid at "
-              f"{ours_closer}, theirs at {theirs_closer}")
+                      f"{statistics.median(off):.1e}, at most {off[-1]:.1e}")
+            else:
+                print(f"  referee, {who}: no payment of it is in the exchange's history: not checked")
+        differ = [t for t in sa if sa[t] is not None and sb.get(t) is not None and abs(sa[t] - sb[t]) > rules.RATE_TOL]
+        split = [t for t in differ if t in paid]
+        if not differ:
+            print("  referee: the sources differ at no payment")
+        elif not split:
+            print(f"  referee: the sources differ at {len(differ)} payments, none in the exchange's history: not checked")
+        else:
+            ours_closer = sum(abs(sa[t] - paid[t]) < abs(sb[t] - paid[t]) for t in split)
+            theirs_closer = sum(abs(sb[t] - paid[t]) < abs(sa[t] - paid[t]) for t in split)
+            print(f"  referee: the sources differ at {len(differ)} payments, {len(split)} in the exchange's history; "
+                  f"ours closer to the rate paid at {ours_closer}, theirs at {theirs_closer}")
 
 
 def main():

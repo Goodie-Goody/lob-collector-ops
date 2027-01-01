@@ -264,9 +264,10 @@ times and counts. Each explanation below says what shows it, and whether that pr
 * **Bybit, R5: two readings of a moving estimate.** The funding rate both feeds stream before a payment
   is the exchange's running estimate; the rate paid is fixed at the payment. From Bybit's own funding
   history, each source's rate in force is a median of 2.5e-7 to 4.2e-7 from the rate paid, ours and
-  theirs alike on every coin. Where the two differ (2 payments on ETH, 1 on SOL), ours is closer once and theirs
-  twice. Neither source is wrong: R5 compares two snapshots of a changing estimate at 1e-8, finer than
-  either is from the rate paid. **Shown** from the exchange's records.
+  theirs alike on every coin. Where the two differ (2 payments on ETH, 1 on SOL), ours is closer once and
+  theirs twice. That is what two readings of a changing estimate would give: R5 compares them at 1e-8,
+  finer than either is from the rate paid. **Consistent with** that, not proof of it: the distance from the
+  rate paid can't show that either estimate was recorded correctly at its time.
 * **Kraken, R4: the minute boundary.** A minute's features are cut by each recorder's own receive
   time. CryptoHFTData receives the same Kraken trades a median of 7 to 12 ms after us (95th percentile
   42 to 73 ms; trades matched by id, 19 Dec). So a book change in the last few milliseconds of a minute
@@ -314,8 +315,9 @@ the deepest level can be dropped. It has its own issue.
 > **Second recording (18 to 27 Dec 2026).** Our Binance and Bybit perpetual and Kraken recordings were
 > compared with CryptoHFTData's, by rules fixed before either was downloaded
 > ([pass rules and results](https://github.com/Goodie-Goody/lob-collector-ops/blob/main/docs/SECOND_RECORDING.md)).
-> All nine series agree only partly. Trades match one for one at 99.7% or more, and trade counts,
-> open interest and liquidations agree within the rules. Most of the rules that failed are explained:
+> All nine series agree only partly. On Binance and Kraken, trades match one for one at 99.7% or more;
+> on Bybit they can't be matched one by one, as CryptoHFTData doesn't keep Bybit's trade ids. Trade
+> counts, open interest and liquidations agree within the rules. Most of the rules that failed are explained:
 > an 11-hour outage in CryptoHFTData's Binance data (both missed funding payments fall in it), their
 > 50-level Bybit book being too shallow for 2-bp depth on BTC, funding rates compared more finely than
 > the exchange's own estimate, and, for Kraken's spread, minute boundaries cut by each recorder's
