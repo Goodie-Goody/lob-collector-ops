@@ -332,6 +332,28 @@ Some differences are known to remain, too small to move the rules: CryptoHFTData
 levels a side, we record 100, so a level that moves back into our best 100 is sent to us again and not to
 them (77%, not all, of our rows match theirs without the time).
 
+### Streams, update chains and Bybit trades (checked 2 Jan 2027)
+
+Written after the results, to explain them; the rules are unchanged. With `compare/checks.py`, on 19 Dec
+12:00 to 13:00 for the books, over the whole window for trades.
+
+* **The two recordings hold different book streams.** Ours steps every 100 ms on both venues, as
+  subscribed: 9.8 messages a second on Binance BTC, 10.0 on Bybit ETH. Theirs steps every 20 ms on Bybit
+  ETH (40.4 a second), as Bybit documents for the 50-level book, and every 26 ms (median) on Binance BTC
+  (37.6 a second). Binance documents 100 ms as the fastest public diff-depth stream, so which stream
+  theirs is isn't known; that it is a faster one is measured, and it explains why their Binance files
+  hold more rows than ours (4.9 million against 3.5 million in the hour). **Proven**: at the moment each
+  second's book is taken, ours can be up to 100 ms behind theirs on both venues. How much of R1's
+  disagreement on Bybit ETH and SOL that accounts for is still untested.
+* **Binance update chains are unbroken in both.** In each recording every message's previous update id
+  equals the update id of the message before it: 35,292 of 35,292 links in ours, 135,213 of 135,213 in
+  theirs. **Proven** for that hour: no gap in either, and their update ids survive the conversion.
+* **Bybit trades match one for one without ids.** CryptoHFTData keeps no Bybit trade id, so R2 was
+  skipped. Matched on (trade time, price, size, side) instead, 99.97% of ours are in theirs and 99.97% of
+  theirs in ours on BTC and on ETH. On Binance, matched the same way over the whole window, 99.87% of
+  theirs are in ours and 95.4% of ours in theirs: we hold 2.2 million trades they don't, from their
+  11-hour gap on 20 Dec. **Proven**: the two recordings' Bybit trades agree.
+
 ### What this does and doesn't show
 
 The rules measure agreement, and treat both recordings alike: a failed rule says the two differ, not
@@ -354,8 +376,9 @@ the deepest level can be dropped. It has its own issue.
 > Kraken agrees closely on every rule (BTC, ETH and SOL). Binance and Bybit agree partly. The first run
 > reported Kraken as agreeing partly too; that came from a fault in our comparison code, which placed
 > CryptoHFTData's Kraken book by their receive time instead of Kraken's, found and fixed on 1 January 2027
-> and the run repeated under the same rules. On Binance and Kraken, trades match one for one at 99.7% or more;
-> on Bybit they can't be matched one by one, as CryptoHFTData doesn't keep Bybit's trade ids. Trade
+> and the run repeated under the same rules. On Binance and Kraken, trades match one for one by the
+> exchange's trade id at 99.7% or more; on Bybit, where CryptoHFTData keeps no trade id, 99.97% match on
+> time, price, size and side (checked after the results, on 2 January 2027). Trade
 > counts, open interest and liquidations agree within the rules. Two of the rules that failed are
 > explained: an 11-hour outage in CryptoHFTData's Binance data (both missed funding payments fall in it),
 > and their 50-level Bybit book being too shallow for 2-bp depth on BTC. Bybit's funding rates differ by
