@@ -340,9 +340,11 @@ Written after the results, to explain them; the rules are unchanged. With `compa
 * **The two recordings hold different book streams.** Ours steps every 100 ms on both venues, as
   subscribed: 9.8 messages a second on Binance BTC, 10.0 on Bybit ETH. Theirs steps every 20 ms on Bybit
   ETH (40.4 a second), as Bybit documents for the 50-level book, and every 26 ms (median) on Binance BTC
-  (37.6 a second). Binance documents 100 ms as the fastest public diff-depth stream, so which stream
-  theirs is isn't known; that it is a faster one is measured, and it explains why their Binance files
-  hold more rows than ours (4.9 million against 3.5 million in the hour). **Proven**: at the moment each
+  (37.6 a second). Binance documents 100 ms as the fastest public diff-depth stream; the only stream
+  CryptoHFTData's own documentation names is `btcusdt@depth@0ms`, in its Binance futures example
+  (https://www.cryptohftdata.com/datasets/crypto-orderbook-data), which fits what was measured, though
+  the page doesn't say it is what they record. That theirs is a faster stream is measured, and it
+  explains why their Binance files hold more rows than ours (4.9 million against 3.5 million in the hour). **Proven**: at the moment each
   second's book is taken, ours can be up to 100 ms behind theirs on both venues. How much of R1's
   disagreement on Bybit ETH and SOL that accounts for is still untested.
 * **Binance update chains are unbroken in both.** In each recording every message's previous update id
