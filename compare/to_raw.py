@@ -48,10 +48,18 @@ def to_ms(col: str) -> pl.Expr:
 
 
 def exchange_time(df: pl.DataFrame, candidates=("event_time", "transaction_time", "received_time")) -> str:
-    """The first of the candidate time columns the file has and fills (maic's normalize does the same)."""
+    """The first of the candidate time columns the file has and fills (maic's normalize does the same),
+    passing over one that only copies received_time: their Kraken files fill event_time with their
+    receive time in every row, and hold Kraken's own time in transaction_time (found 1 Jan 2027 with
+    key_check.py and time_columns.py). Taken as the exchange time, it photographed their Kraken books
+    on their receive clock and ours on Kraken's."""
     for c in candidates:
-        if c in df.columns and df[c].null_count() < df.height:
-            return c
+        if c not in df.columns or df[c].null_count() == df.height:
+            continue
+        if c != "received_time" and "received_time" in df.columns and \
+                df.select((to_ms(c) == to_ms("received_time")).all()).item():
+            continue                          # a copy of the receive time, not the exchange's
+        return c
     raise ValueError(f"no usable time column among {candidates}")
 
 
@@ -268,11 +276,13 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--start", type=date.fromisoformat, default=date(2026, 12, 18))
     ap.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 26))
+    ap.add_argument("--venues", nargs="+", choices=sorted(VENUES), help="only these of our venues (default: all)")
     ap.add_argument("--adopt-old-markers", action="store_true",
                     help="keep days marked done by an earlier version, which kept no file list; only if their "
                          "files haven't changed since")
     args = ap.parse_args()
-    for row in convert(args.cryptohftdata.expanduser(), args.out.expanduser(), args.start, args.end,
+    venues = {v: VENUES[v] for v in args.venues} if args.venues else VENUES
+    for row in convert(args.cryptohftdata.expanduser(), args.out.expanduser(), args.start, args.end, venues,
                        adopt_old_markers=args.adopt_old_markers):
         print(json.dumps(row))
 

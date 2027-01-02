@@ -322,3 +322,16 @@ def test_a_redo_that_stops_midway_isnt_left_marked_done(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         to_raw.convert(src, out, DAY, DAY, v)
     assert not done.exists()
+
+
+def test_a_time_column_that_copies_the_receive_time_is_not_taken_for_the_exchanges():
+    """Their Kraken files: event_time is their receive time in every row, Kraken's own time is in
+    transaction_time. Found 1 Jan 2027: taking event_time photographed their books on their clock."""
+    recv = [1_766_145_600_000_000_000 + 1_000_000 * i for i in range(5)]            # ns
+    df = pl.DataFrame({"received_time": recv, "event_time": [r // 1_000_000 for r in recv],
+                       "transaction_time": [r // 1_000_000 - 27 for r in recv]})
+    assert to_raw.exchange_time(df) == "transaction_time"
+    df = df.with_columns(pl.col("event_time") - 5)           # a real exchange time: still the first choice
+    assert to_raw.exchange_time(df) == "event_time"
+    only = pl.DataFrame({"received_time": recv, "event_time": [r // 1_000_000 for r in recv]})
+    assert to_raw.exchange_time(only) == "received_time"     # nothing better: the receive time, as before
