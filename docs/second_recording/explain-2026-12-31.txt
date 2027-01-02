@@ -37,14 +37,15 @@
   ofi_book_l5_quote: spearman 0.9001 over 12298 minutes
   ofi_book_l10_quote: spearman 0.8842 over 12298 minutes
   R1 depth: of the 2573 minutes differing by over 5%, ours is lower in 50%; median ours/theirs over all 12298 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 17% of the 36 minutes that differ, 25% of the 12262 others
   R1 depth: update in the last 25 ms in 24% of the 2573 minutes that differ, 25% of the 9725 others
   R4 spread: update in the last 100 ms in 100% of the 36 minutes that differ, 98% of the 12262 others
   R1 depth: update in the last 100 ms in 98% of the 2573 minutes that differ, 98% of the 9725 others
   R5 on payments whose minute before is known in both: 25 payments, 0 missed
-  referee, ours: 26 payments; rate in force off the rate paid by a median 5.0e-08, at most 1.6e-06
-  referee, theirs: 24 payments; rate in force off the rate paid by a median 1.3e-07, at most 1.6e-06
-  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+  referee, ours: 26 payments; rate in force off the rate paid by a median 2.5e-08, at most 1.6e-06
+  referee, theirs: 24 payments; rate in force off the rate paid by a median 9.0e-08, at most 1.6e-06
+  referee: the sources differ at no payment
 
 ## binance_futures.ETHUSDT
   book known in ours only: 658 minutes in 5 stretches
@@ -84,14 +85,15 @@
   ofi_book_l5_quote: spearman 0.8796 over 12299 minutes
   ofi_book_l10_quote: spearman 0.8738 over 12299 minutes
   R1 depth: of the 3404 minutes differing by over 5%, ours is lower in 49%; median ours/theirs over all 12299 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 14% of the 28 minutes that differ, 25% of the 12271 others
   R1 depth: update in the last 25 ms in 25% of the 3404 minutes that differ, 24% of the 8895 others
   R4 spread: update in the last 100 ms in 93% of the 28 minutes that differ, 98% of the 12271 others
   R1 depth: update in the last 100 ms in 98% of the 3404 minutes that differ, 98% of the 8895 others
   R5 on payments whose minute before is known in both: 25 payments, 0 missed
-  referee, ours: 26 payments; rate in force off the rate paid by a median 1.3e-07, at most 2.2e-06
-  referee, theirs: 24 payments; rate in force off the rate paid by a median 3.0e-07, at most 2.2e-06
-  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+  referee, ours: 26 payments; rate in force off the rate paid by a median 6.5e-08, at most 2.2e-06
+  referee, theirs: 24 payments; rate in force off the rate paid by a median 2.2e-07, at most 2.2e-06
+  referee: the sources differ at no payment
 
 ## binance_futures.SOLUSDT
   book known in ours only: 659 minutes in 6 stretches
@@ -127,6 +129,7 @@
   ofi_book_l5_quote: spearman 0.9780 over 12298 minutes
   ofi_book_l10_quote: spearman 0.9782 over 12298 minutes
   R1 depth: of the 1958 minutes differing by over 5%, ours is lower in 48%; median ours/theirs over all 12298 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 0% of the 1 minutes that differ, 25% of the 12297 others
   R1 depth: update in the last 25 ms in 25% of the 1958 minutes that differ, 25% of the 10340 others
   R4 spread: update in the last 100 ms in 100% of the 1 minutes that differ, 93% of the 12297 others
@@ -134,7 +137,7 @@
   R5 on payments whose minute before is known in both: 25 payments, 0 missed
   referee, ours: 26 payments; rate in force off the rate paid by a median 0.0e+00, at most 9.3e-07
   referee, theirs: 24 payments; rate in force off the rate paid by a median 0.0e+00, at most 9.3e-07
-  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+  referee: the sources differ at no payment
 
 ## bybit_linear.BTCUSDT
   book known in ours only: 2 minutes in 1 stretches
@@ -179,6 +182,7 @@
   ofi_book_l5_quote: spearman 0.9177 over 12956 minutes
   ofi_book_l10_quote: spearman 0.9018 over 12956 minutes
   R1 depth: of the 1085 minutes differing by over 5%, ours is lower in 96%; median ours/theirs over all 1740 minutes 0.8972
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 100% of the 9 minutes that differ, 100% of the 12947 others
   R1 depth: update in the last 25 ms in 100% of the 1085 minutes that differ, 100% of the 655 others
   R4 spread: update in the last 100 ms in 100% of the 9 minutes that differ, 100% of the 12947 others
@@ -186,7 +190,7 @@
   R5 on payments whose minute before is known in both: 27 payments, 0 missed
   referee, ours: 27 payments; rate in force off the rate paid by a median 4.2e-07, at most 1.5e-06
   referee, theirs: 27 payments; rate in force off the rate paid by a median 4.2e-07, at most 1.5e-06
-  referee: payments where the sources differ: 0; ours closer to the rate paid at 0, theirs at 0
+  referee: the sources differ at no payment
 
 ## bybit_linear.ETHUSDT
   book known in ours only: 2 minutes in 1 stretches
@@ -227,6 +231,7 @@
   ofi_book_l5_quote: spearman 0.9157 over 12956 minutes
   ofi_book_l10_quote: spearman 0.9124 over 12956 minutes
   R1 depth: of the 5527 minutes differing by over 5%, ours is lower in 52%; median ours/theirs over all 12956 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 0% of the 31 minutes that differ, 0% of the 12925 others
   R1 depth: update in the last 25 ms in 0% of the 5527 minutes that differ, 0% of the 7429 others
   R4 spread: update in the last 100 ms in 100% of the 31 minutes that differ, 99% of the 12925 others
@@ -234,7 +239,7 @@
   R5 on payments whose minute before is known in both: 27 payments, 2 missed
   referee, ours: 27 payments; rate in force off the rate paid by a median 2.6e-07, at most 9.6e-07
   referee, theirs: 27 payments; rate in force off the rate paid by a median 2.6e-07, at most 9.6e-07
-  referee: payments where the sources differ: 2; ours closer to the rate paid at 1, theirs at 1
+  referee: the sources differ at 2 payments, 2 in the exchange's history; ours closer to the rate paid at 1, theirs at 1
 
 ## bybit_linear.SOLUSDT
   book known in ours only: 3 minutes in 2 stretches
@@ -271,6 +276,7 @@
   ofi_book_l5_quote: spearman 0.9804 over 12955 minutes
   ofi_book_l10_quote: spearman 0.9793 over 12955 minutes
   R1 depth: of the 3604 minutes differing by over 5%, ours is lower in 50%; median ours/theirs over all 12955 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 0% of the 2 minutes that differ, 0% of the 12953 others
   R1 depth: update in the last 25 ms in 0% of the 3604 minutes that differ, 0% of the 9351 others
   R4 spread: update in the last 100 ms in 100% of the 2 minutes that differ, 91% of the 12953 others
@@ -278,7 +284,7 @@
   R5 on payments whose minute before is known in both: 27 payments, 1 missed
   referee, ours: 27 payments; rate in force off the rate paid by a median 2.7e-07, at most 1.9e-06
   referee, theirs: 27 payments; rate in force off the rate paid by a median 2.5e-07, at most 1.9e-06
-  referee: payments where the sources differ: 1; ours closer to the rate paid at 0, theirs at 1
+  referee: the sources differ at 1 payments, 1 in the exchange's history; ours closer to the rate paid at 0, theirs at 1
 
 ## kraken.BTCUSD
   book known in ours only: 85 minutes in 1 stretches
@@ -312,6 +318,7 @@
   ofi_book_l5_quote: spearman 0.9790 over 12871 minutes
   ofi_book_l10_quote: spearman 0.9778 over 12871 minutes
   R1 depth: of the 5710 minutes differing by over 5%, ours is lower in 49%; median ours/theirs over all 12871 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 99% of the 350 minutes that differ, 57% of the 12521 others
   R1 depth: update in the last 25 ms in 59% of the 5710 minutes that differ, 58% of the 7161 others
   R4 spread: update in the last 100 ms in 100% of the 350 minutes that differ, 91% of the 12521 others
@@ -349,6 +356,7 @@
   ofi_book_l5_quote: spearman 0.9577 over 12942 minutes
   ofi_book_l10_quote: spearman 0.9591 over 12942 minutes
   R1 depth: of the 4956 minutes differing by over 5%, ours is lower in 48%; median ours/theirs over all 12942 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 99% of the 1032 minutes that differ, 52% of the 11910 others
   R1 depth: update in the last 25 ms in 58% of the 4956 minutes that differ, 55% of the 7986 others
   R4 spread: update in the last 100 ms in 100% of the 1032 minutes that differ, 88% of the 11910 others
@@ -386,6 +394,7 @@
   ofi_book_l5_quote: spearman 0.9938 over 12906 minutes
   ofi_book_l10_quote: spearman 0.9945 over 12906 minutes
   R1 depth: of the 2678 minutes differing by over 5%, ours is lower in 43%; median ours/theirs over all 12906 minutes 1.0000
+  minute boundary: depth files read for 9 days
   R4 spread: update in the last 25 ms in 94% of the 233 minutes that differ, 31% of the 12673 others
   R1 depth: update in the last 25 ms in 37% of the 2678 minutes that differ, 32% of the 10228 others
   R4 spread: update in the last 100 ms in 100% of the 233 minutes that differ, 68% of the 12673 others
